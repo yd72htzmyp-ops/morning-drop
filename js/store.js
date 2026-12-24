@@ -1,0 +1,172 @@
+/* Loading, checking, saving, exporting and importing the state.
+   localStorage is shared with other apps on the same github.io address,
+   so every key here starts with "morningdrop". */
+import { DEFAULT_ROUTINE, MAX_LEVEL, DAYS_PER_LEVEL, BADGES, PHOTO_POSES } from './config.js';
+import { today, isDay, isSunday, weekStart } from './dates.js';
+
+const KEY = 'morningdrop.v1';
+const APP = 'morning-drop';
+const VERSION = 1;
+
+const copy = x => JSON.parse(JSON.stringify(x));
+const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+const num = (x, min, max, fallback) => {
+  const n = Number(x);
+  return x !== '' && x !== null && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+};
+const int = (...args) => Math.round(num(...args));
+
+export function freshState() {
+  return {
+    app: APP, version: VERSION,
+    startDate: today(),
+    days: {},            // key -> {status, xp, seconds, level, combo, clean, comeback}
+    restSwaps: {},       // Monday key -> the day of that week used as rest instead of Sunday
+    level: 1, levelDays: 0, maxLevel: 1,
+    badges: {},          // badge id -> day earned
+    weights: [],         // {date, kg}, oldest first
+    photos: { last: null, done: [] },
+    settings: { sound: true, unit: 'lb' },
+    routine: copy(DEFAULT_ROUTINE),
+    session: null        // unfinished workout, so closing the app loses nothing
+  };
+}
+
+/* Clean one move, whether it comes from the editor or an imported file. */
+export function cleanMove(m) {
+  const move = {
+    id: String(m.id || 'm' + Math.random().toString(36).slice(2, 9)).slice(0, 40),
+    name: String(m.name || 'Move').trim().slice(0, 40) || 'Move',
+    kind: m.kind === 'time' ? 'time' : 'reps',
+    cue: String(m.cue || '').trim().slice(0, 120)
+  };
+  if (m.sides) move.sides = true;
+  if (move.kind === 'reps') {
+    move.reps = int(m.reps, 1, 200, 10);
+    move.beat = num(m.beat, 0.5, 20, 2);
+    move.slow = num(m.slow, 0, 20, 0);
+    move.slowWord = m.slowWord === 'HOLD' ? 'HOLD' : 'LOWER';
+    if (m.total && !m.sides) move.total = true;
+    if (Array.isArray(m.variants) && m.variants.length) move.variants = m.variants.slice(0, 5).map(v => String(v).slice(0, 3));
+  } else {
+    move.seconds = int(m.seconds, 5, 1800, 30);
+    move.min = int(m.min, 0, move.seconds, 0);
+    move.sets = int(m.sets, 1, 20, 1);
+    move.hold = !!m.hold;
+  }
+  return move;
+}
+
+/* Turn any saved or imported object into a valid state. Throws if it is not ours. */
+export function normalise(raw) {
+  if (!isObj(raw) || raw.app !== APP) throw new Error('This is not a Morning Drop backup file.');
+  if (!(raw.version <= VERSION)) throw new Error('This backup is from a newer version of the app.');
+  const s = freshState();
+  // Kept within reason: every day since the start is walked through to work out the streak.
+  if (isDay(raw.startDate) && raw.startDate > '2020-01-01' && raw.startDate < s.startDate) s.startDate = raw.startDate;
+
+  for (const [key, d] of Object.entries(isObj(raw.days) ? raw.days : {})) {
+    if (!isDay(key) || !isObj(d) || !['FULL', 'MINIMUM', 'SICK'].includes(d.status)) continue;
+    s.days[key] = {
+      status: d.status, xp: int(d.xp, 0, 1e5, 0), seconds: int(d.seconds, 0, 86400, 0),
+      level: int(d.level, 1, MAX_LEVEL, 1), combo: int(d.combo, 0, 1000, 0), clean: !!d.clean, comeback: !!d.comeback
+    };
+  }
+  for (const [week, day] of Object.entries(isObj(raw.restSwaps) ? raw.restSwaps : {})) {
+    if (isDay(week) && isDay(day) && weekStart(day) === week && !isSunday(day)) s.restSwaps[week] = day;
+  }
+  s.level = int(raw.level, 1, MAX_LEVEL, 1);
+  s.levelDays = int(raw.levelDays, 0, DAYS_PER_LEVEL, 0);
+  s.maxLevel = Math.max(s.level, int(raw.maxLevel, 1, MAX_LEVEL, 1));
+  for (const b of BADGES) if (isObj(raw.badges) && isDay(raw.badges[b.id])) s.badges[b.id] = raw.badges[b.id];
+
+  const weights = new Map();
+  for (const w of Array.isArray(raw.weights) ? raw.weights : []) {
+    if (isObj(w) && isDay(w.date) && w.kg > 0 && w.kg < 700) weights.set(w.date, { date: w.date, kg: Number(w.kg) });
+  }
+  s.weights = [...weights.values()].sort((a, b) => a.date.localeCompare(b.date));
+  if (isObj(raw.photos)) {
+    if (isDay(raw.photos.last)) s.photos.last = raw.photos.last;
+    if (Array.isArray(raw.photos.done)) s.photos.done = PHOTO_POSES.filter(p => raw.photos.done.includes(p));
+  }
+  if (isObj(raw.settings)) {
+    s.settings.sound = raw.settings.sound !== false;
+    s.settings.unit = raw.settings.unit === 'kg' ? 'kg' : 'lb';
+  }
+  if (isObj(raw.routine)) {
+    for (const part of Object.keys(DEFAULT_ROUTINE)) {
+      const moves = Array.isArray(raw.routine[part]) ? raw.routine[part].filter(isObj).map(cleanMove) : [];
+      if (moves.length) s.routine[part] = moves;
+    }
+  }
+  s.session = cleanSession(raw.session);
+  return s;
+}
+
+/* An unfinished workout is only kept when it is complete enough to resume. */
+function cleanSession(x) {
+  if (!isObj(x) || !isDay(x.date) || !Array.isArray(x.steps) || !x.steps.length || !['full', 'round', 'plank'].includes(x.mode)) return null;
+  const steps = x.steps.map(st => isObj(st) && (st.type === 'rest'
+    ? { type: 'rest', round: int(st.round, 1, 99, 1), rounds: int(st.rounds, 1, 99, 1), seconds: int(st.seconds, 1, 600, 45) }
+    : isObj(st.move) && ['posture', 'circuit', 'finisher'].includes(st.part) && {
+      type: 'move', part: st.part, number: int(st.number, 1, 999, 1), round: int(st.round, 0, 99, 0), rounds: int(st.rounds, 0, 99, 0), move: cleanMove(st.move)
+    }));
+  if (steps.some(st => !st) || !(x.index >= 0 && x.index < steps.length)) return null;
+  return {
+    date: x.date, mode: x.mode, level: int(x.level, 1, MAX_LEVEL, 1), steps, index: int(x.index, 0, steps.length - 1, 0),
+    done: int(x.done, 0, 999, 0), skipped: int(x.skipped, 0, 999, 0), circuitDone: int(x.circuitDone, 0, 999, 0),
+    combo: int(x.combo, 0, 999, 0), maxCombo: int(x.maxCombo, 0, 999, 0), moveXp: int(x.moveXp, 0, 1e5, 0), activeMs: num(x.activeMs, 0, 864e5, 0)
+  };
+}
+
+export function load() {
+  const text = localStorage.getItem(KEY);
+  if (!text) return freshState();
+  try {
+    return normalise(JSON.parse(text));
+  } catch (err) {
+    // Never overwrite something unreadable: park it under another key first.
+    localStorage.setItem(KEY + '.unreadable', text);
+    return freshState();
+  }
+}
+
+/* Returns false when the phone refuses to store it, so the UI can say so. */
+export function save(state) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+/* iOS home-screen apps handle the share sheet ("Save to Files") better than downloads. */
+export async function exportFile(state) {
+  const name = `morning-drop-${today()}.json`;
+  const text = JSON.stringify({ ...state, session: null }, null, 2);
+  const file = new File([text], name, { type: 'application/json' });
+  const touch = navigator.maxTouchPoints > 0;
+  if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return true;
+    } catch (err) {
+      if (err.name === 'AbortError') return false; // the user closed the share sheet
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
+
+export const parseBackup = text => {
+  let raw;
+  try { raw = JSON.parse(text); } catch (err) { throw new Error('That file is not readable JSON.'); }
+  return { ...normalise(raw), session: null };
+};
