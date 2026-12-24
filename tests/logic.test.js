@@ -145,6 +145,23 @@ test('XP: combo grows, a skip breaks it, minimum pays less', () => {
   assert.equal(s.days[day(4)], undefined);
 });
 
+test('abs only: starts at the abs, counts as FULL, pays less', () => {
+  const s = fresh();
+  const all = play(s, 'full', day(0)), abs = play(s, 'abs', day(1));
+  assert.equal(abs.status, 'FULL');
+  assert.ok(abs.xp < all.xp);
+  assert.equal(L.buildSession(s, 'abs', day(2)).steps[0].move.id, 'crunch');
+});
+
+test('jumping to the abs mid-posture keeps the combo and the work done', () => {
+  const x = L.buildSession(fresh(), 'full', MON);
+  L.completeMove(x); x.index++; L.completeMove(x); x.index++;
+  assert.equal(L.jumpToAbs(x), true);
+  assert.deepEqual([x.mode, x.combo, x.done, x.skipped], ['abs', 2, 2, 0]);
+  assert.deepEqual([x.steps[2].move.id, x.steps[2].number], ['crunch', 3]);
+  assert.equal(L.jumpToAbs(x), false);
+});
+
 test('a second session upgrades the day without counting twice', () => {
   const s = fresh();
   play(s, 'plank', day(0));
@@ -192,7 +209,18 @@ test('falling blocks match the target', () => {
   const line = id => buildTimeline(steps.find(x => x.move.id === id).move);
   assert.equal(line('ytw').count, 24);
   assert.equal(line('birddog').count, 16);
-  assert.equal(line('deadbug').notes[0].len, 3);
+  const words = id => line(id).notes.slice(0, 2).map(n => [n.word, n.len, n.side]);
+  assert.deepEqual(words('deadbug'), [['LOWER', 3, 0], ['BACK', 1, 0]]);
+  assert.deepEqual(words('ytw'), [['Y UP', 1, null], ['Y DOWN', 1, null]]);
+  assert.deepEqual(words('climbers'), [['LEFT', 0.5, 0], ['RIGHT', 0.5, 1]]);
+  steps.push(...L.buildSession(fresh(), 'plank', MON).steps, ...L.buildSession({ ...fresh(), level: 6 }, 'full', MON).steps.filter(x => x.move));
+  // Every block of every move says something, and blocks fill the whole move without gaps.
+  for (const { move } of steps) {
+    const { notes, segments, end } = buildTimeline(move);
+    assert.ok(notes.every(n => n.word && n.len > 0), move.id);
+    const work = segments.length ? segments.reduce((sum, s) => sum + s.end - s.start, 0) : end;
+    assert.ok(Math.abs(notes.reduce((sum, n) => sum + n.len, 0) - work) < 1e-9, move.id);
+  }
   assert.equal(line('vacuum').segments.length, 3);
   assert.equal(line('sideplank').segments.length, 2);
 });

@@ -121,6 +121,7 @@ function todayCard() {
       <h2>Today's not done</h2>
       ${missed ? `<p class="warn">${missed}</p>` : ''}
       <button class="btn primary huge" data-do="${resume ? 'resume' : 'start'}">${resume ? 'Pick up where I left' : 'Start'}</button>
+      ${resume ? '' : '<button class="btn ghost" data-do="abs">Skip posture, straight to abs</button>'}
       <button class="btn ghost" data-do="minimum">Rough morning? Do the minimum</button>
       <div class="links"><button class="link" data-do="sick">I'm sick</button>${swap}${sickYesterday}</div>
     </section>`;
@@ -377,11 +378,13 @@ function rulesHtml() {
   return `<h2>The rules</h2><ul class="rules">
     <li><b>Never miss twice.</b> One missed day is a warning. A second one before you train again ends the streak. A rest or sick day in between does not clear the warning.</li>
     <li><b>Full, minimum, rest and sick days</b> all keep the streak going.</li>
+    <li><b>Blocks.</b> When a block hits the line, do its word until the block is gone. Longer block, slower move.</li>
+    <li><b>Straight to abs</b> skips the posture part. It still counts as a full day, but with fewer moves to earn XP and 75 boss damage instead of 100.</li>
     <li><b>Full</b> means at least 80% of the moves. Less than that, but one abs round, is a minimum.</li>
     <li><b>Minimum</b> is one abs round or a 60-second plank. Half the move XP.</li>
     <li><b>Level up</b> after ${DAYS_PER_LEVEL} days you trained, full or minimum.</li>
     <li><b>Streak bonus.</b> Every full week of streak adds 10% XP, up to double. Break it and it is gone.</li>
-    <li><b>Weekly boss.</b> A full session deals 100 damage, one abs round 40, a plank 25. Beat it by Sunday for ${G.BOSS_XP} XP. Sick days shrink it.</li>
+    <li><b>Weekly boss.</b> A full session deals 100 damage, abs only 75, one abs round 40, a plank 25. Beat it by Sunday for ${G.BOSS_XP} XP. Sick days shrink it.</li>
     <li><b>Quests.</b> Three a day. They only pay on a full session.</li>
     <li><b>Rest</b> is Sunday, or another day that week if you move it before it is used.</li>
     <li><b>No cheating.</b> Past days cannot be marked done. Yesterday can be marked sick until midnight tonight.</li></ul>`;
@@ -425,6 +428,7 @@ function promptToday() {
       ${G.questsFor(today).map(q => `<span>${q.name}: ${q.how}</span>`).join('')}
     </div>
     <button class="btn primary huge" data-do="${state.session ? 'resume' : 'start'}">${state.session ? 'Pick up where I left' : 'Start'} <small>${state.session ? '' : `about ${minutes} min`}</small></button>
+    ${state.session ? '' : `<button class="btn ghost" data-do="abs">Skip posture, straight to abs <small>about ${Math.round(L.sessionSeconds(L.buildSession(state, 'abs', today)) / 60)} min</small></button>`}
     <button class="btn ghost" data-do="minimum">Rough morning? Do the minimum</button>
     <button class="link" data-do="dodge">Not now</button>`, { full: true, name: 'notdone' });
 }
@@ -637,6 +641,7 @@ function sick(day) {
 
 const ACTIONS = {
   start: () => start('full'),
+  abs: () => start('abs'),
   round: () => start('round'),
   plank: () => start('plank'),
   resume: () => startWorkout(null, state.session),
@@ -797,7 +802,7 @@ function boot() {
   render();
   if (firstLaunch) {
     openOverlay(`<p class="label">Morning Drop</p>${mascot('happy')}<h1>I'm Zest.<br>Get on the floor</h1>
-      <ul class="rules"><li><b>Every morning.</b> Posture, abs, finisher. Follow the falling blocks.</li>
+      <ul class="rules"><li><b>Follow the blocks.</b> When one hits the line, do the word on it until it is gone.</li>
       <li><b>Never miss twice.</b> One miss is a warning, two kills the streak.</li>
       <li><b>Rough morning?</b> A 60-second plank still counts.</li></ul>
       <button class="btn primary huge" data-do="welcome">I'm in</button>`, { full: true, name: 'welcome' });

@@ -7,7 +7,7 @@ import { today, isDay, isSunday, weekStart } from './dates.js';
 
 const KEY = 'morningdrop.v1';
 const APP = 'morning-drop';
-const VERSION = 2;   // 2 added quests, bosses, gear, the why, voice and music
+const VERSION = 3;   // 2: quests, bosses, gear, the why, voice, music. 3: beats with a meaning
 
 const copy = x => JSON.parse(JSON.stringify(x));
 const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -37,6 +37,20 @@ export function freshState() {
   };
 }
 
+/* Blocks for moves saved before version 3, or added without any. */
+function defaultBeats(m, kind) {
+  const known = Object.values(DEFAULT_ROUTINE).flat().find(d => d.id === m.id && d.kind === kind);
+  if (known) return copy(known.beats);
+  if (kind === 'time') return m.hold ? [['INHALE', 3], ['EXHALE', 3]] : [['GO', 1]];
+  return [['GO', num(m.beat, 0.5, 20, 2)], ...(m.slow > 0 ? [[m.slowWord === 'HOLD' ? 'HOLD' : 'LOWER', num(m.slow, 0.5, 20, 3)]] : [])];
+}
+function cleanBeats(m, kind) {
+  const beats = (Array.isArray(m.beats) ? m.beats : [])
+    .filter(b => Array.isArray(b) && String(b[0]).trim() && Number(b[1]) > 0).slice(0, 6)
+    .map(([word, sec]) => [String(word).trim().toUpperCase().slice(0, 10), num(sec, 0.5, 60, 1)]);
+  return beats.length ? beats : defaultBeats(m, kind);
+}
+
 /* Clean one move, whether it comes from the editor or an imported file. */
 export function cleanMove(m) {
   const move = {
@@ -45,12 +59,10 @@ export function cleanMove(m) {
     kind: m.kind === 'time' ? 'time' : 'reps',
     cue: String(m.cue || '').trim().slice(0, 120)
   };
+  move.beats = cleanBeats(m, move.kind);
   if (m.sides) move.sides = true;
   if (move.kind === 'reps') {
     move.reps = int(m.reps, 1, 200, 10);
-    move.beat = num(m.beat, 0.5, 20, 2);
-    move.slow = num(m.slow, 0, 20, 0);
-    move.slowWord = m.slowWord === 'HOLD' ? 'HOLD' : 'LOWER';
     if (m.total && !m.sides) move.total = true;
     if (Array.isArray(m.variants) && m.variants.length) move.variants = m.variants.slice(0, 5).map(v => String(v).slice(0, 3));
   } else {
@@ -103,8 +115,6 @@ export function normalise(raw) {
   if (isObj(raw.routine)) {
     for (const part of Object.keys(DEFAULT_ROUTINE)) {
       const moves = Array.isArray(raw.routine[part]) ? raw.routine[part].filter(isObj).map(cleanMove) : [];
-      // Version 1 tempos of 1.4 sec are nudged onto the beat of the music.
-      if (raw.version === 1) for (const m of moves) if (m.beat === 1.4) m.beat = 1.5;
       if (moves.length) s.routine[part] = moves;
     }
   }
@@ -118,7 +128,7 @@ export function normalise(raw) {
 
 /* An unfinished workout is only kept when it is complete enough to resume. */
 function cleanSession(x) {
-  if (!isObj(x) || !isDay(x.date) || !Array.isArray(x.steps) || !x.steps.length || !['full', 'round', 'plank'].includes(x.mode)) return null;
+  if (!isObj(x) || !isDay(x.date) || !Array.isArray(x.steps) || !x.steps.length || !['full', 'abs', 'round', 'plank'].includes(x.mode)) return null;
   const steps = x.steps.map(st => isObj(st) && (st.type === 'rest'
     ? { type: 'rest', round: int(st.round, 1, 99, 1), rounds: int(st.rounds, 1, 99, 1), seconds: int(st.seconds, 1, 600, 45) }
     : isObj(st.move) && ['posture', 'circuit', 'finisher'].includes(st.part) && {

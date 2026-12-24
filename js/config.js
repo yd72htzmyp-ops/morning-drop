@@ -7,9 +7,10 @@
  *   kind     'reps' or 'time'
  *   reps     reps (per side if `sides`, of each if `variants`)
  *   total    true when `reps` is a left+right total, e.g. shoulder taps
- *   beat     seconds for the quick part of one rep (halves and wholes land on the 120 BPM music)
- *   slow     seconds of the slow part (drawn as a long note), 0 for none
- *   slowWord what that slow part is: LOWER or HOLD
+ *   beats    what one cycle is made of: [word, seconds] pairs. Each becomes a falling block
+ *            that says what to do and lasts as long as you do it. For reps one cycle is
+ *            one rep; for timed moves the cycle repeats until the time is up.
+ *            Halves and wholes land on the 120 BPM music.
  *   seconds  length of one hold; `min` is the earliest it may be ended by hand
  *   sets     number of holds (default 1)
  *   hold     true when a level's "+10 sec on every hold" applies
@@ -17,32 +18,32 @@
  */
 export const DEFAULT_ROUTINE = {
   posture: [
-    { id: 'catcow', name: 'Cat-cow', kind: 'time', seconds: 60, cue: 'Round up, then arch. Move with your breath.' },
-    { id: 'child1', name: "Child's pose", kind: 'time', seconds: 45, hold: true, cue: 'Hips to heels, arms long, breathe into your back.' },
-    { id: 'needle', name: 'Thread the needle', kind: 'time', seconds: 30, sides: true, hold: true, cue: 'Slide the arm under, shoulder melts to the floor.' },
-    { id: 'lunge', name: 'Low lunge', kind: 'time', seconds: 30, sides: true, hold: true, cue: 'Squeeze the back glute, push hips forward.' },
-    { id: 'cobra', name: 'Cobra', kind: 'time', seconds: 45, hold: true, cue: 'Chest up, shoulders down, elbows soft.' },
-    { id: 'ytw', name: 'Y-T-W raises', kind: 'reps', reps: 8, variants: ['Y', 'T', 'W'], beat: 2, cue: 'Thumbs up, squeeze the shoulder blades.' },
-    { id: 'birddog', name: 'Bird dog', kind: 'reps', reps: 8, sides: true, beat: 2, cue: 'Reach long. Keep your hips dead level.' },
-    { id: 'chintuck', name: 'Chin tucks', kind: 'reps', reps: 10, beat: 1, slow: 3, slowWord: 'HOLD', cue: 'Slide the head straight back. Make a double chin.' },
-    { id: 'child2', name: "Child's pose", kind: 'time', seconds: 30, hold: true, cue: 'Let everything go. Slow breaths.' },
-    { id: 'plank1', name: 'Plank', kind: 'time', seconds: 45, hold: true, cue: 'Straight line. Squeeze glutes, ribs down.' }
+    { id: 'catcow', name: 'Cat-cow', kind: 'time', seconds: 60, beats: [['ROUND', 3], ['ARCH', 3]], cue: 'Round the back up, then let it arch.' },
+    { id: 'child1', name: "Child's pose", kind: 'time', seconds: 45, hold: true, beats: [['INHALE', 4], ['EXHALE', 4]], cue: 'Hips to heels, arms long, breathe into your back.' },
+    { id: 'needle', name: 'Thread the needle', kind: 'time', seconds: 30, sides: true, hold: true, beats: [['INHALE', 4], ['EXHALE', 4]], cue: 'Slide the arm under, shoulder melts to the floor.' },
+    { id: 'lunge', name: 'Low lunge', kind: 'time', seconds: 30, sides: true, hold: true, beats: [['INHALE', 4], ['EXHALE', 4]], cue: 'Squeeze the back glute, push hips forward.' },
+    { id: 'cobra', name: 'Cobra', kind: 'time', seconds: 45, hold: true, beats: [['INHALE', 4], ['EXHALE', 4]], cue: 'Chest up, shoulders down, elbows soft.' },
+    { id: 'ytw', name: 'Y-T-W raises', kind: 'reps', reps: 8, variants: ['Y', 'T', 'W'], beats: [['UP', 1], ['DOWN', 1]], cue: 'Thumbs up, squeeze the shoulder blades.' },
+    { id: 'birddog', name: 'Bird dog', kind: 'reps', reps: 8, sides: true, beats: [['REACH', 1], ['BACK', 1]], cue: 'Reach long. Keep your hips dead level.' },
+    { id: 'chintuck', name: 'Chin tucks', kind: 'reps', reps: 10, beats: [['TUCK', 1], ['HOLD', 3], ['RELAX', 1]], cue: 'Slide the head straight back. Make a double chin.' },
+    { id: 'child2', name: "Child's pose", kind: 'time', seconds: 30, hold: true, beats: [['INHALE', 4], ['EXHALE', 4]], cue: 'Let everything go. Slow breaths.' },
+    { id: 'plank1', name: 'Plank', kind: 'time', seconds: 45, hold: true, beats: [['INHALE', 3], ['EXHALE', 3]], cue: 'Straight line. Squeeze glutes, ribs down.' }
   ],
   circuit: [
-    { id: 'crunch', name: 'Weighted crunch', kind: 'reps', reps: 12, beat: 2, cue: '{load} on your chest. Curl the ribs to the hips.' },
-    { id: 'deadbug', name: 'Dead bug', kind: 'reps', reps: 10, sides: true, beat: 1, slow: 3, slowWord: 'LOWER', cue: 'Lower back glued to the floor.' },
-    { id: 'revcrunch', name: 'Reverse crunch', kind: 'reps', reps: 12, beat: 1, slow: 3, slowWord: 'LOWER', cue: 'Curl the hips off the floor, no swinging.' },
-    { id: 'legraise', name: 'Leg raises', kind: 'reps', reps: 10, beat: 1.5, slow: 3, slowWord: 'LOWER', cue: 'Stop lowering when your back starts to lift.' },
-    { id: 'hollow', name: 'Hollow body hold', kind: 'time', seconds: 30, min: 20, hold: true, cue: 'Lower back down, shoulders and legs up.' },
-    { id: 'sideplank', name: 'Side plank', kind: 'time', seconds: 45, sides: true, hold: true, cue: 'Hips high, elbow under the shoulder.' },
-    { id: 'taps', name: 'Plank shoulder taps', kind: 'reps', reps: 20, total: true, beat: 1.5, cue: 'Feet wide. Hips stay still.' }
+    { id: 'crunch', name: 'Weighted crunch', kind: 'reps', reps: 12, beats: [['UP', 1], ['DOWN', 1]], cue: '{load} on your chest. Curl the ribs to the hips.' },
+    { id: 'deadbug', name: 'Dead bug', kind: 'reps', reps: 10, sides: true, beats: [['LOWER', 3], ['BACK', 1]], cue: 'Lower back glued to the floor.' },
+    { id: 'revcrunch', name: 'Reverse crunch', kind: 'reps', reps: 12, beats: [['CURL', 1], ['LOWER', 3]], cue: 'Curl the hips off the floor, no swinging.' },
+    { id: 'legraise', name: 'Leg raises', kind: 'reps', reps: 10, beats: [['UP', 1], ['LOWER', 3]], cue: 'Stop lowering when your back starts to lift.' },
+    { id: 'hollow', name: 'Hollow body hold', kind: 'time', seconds: 30, min: 20, hold: true, beats: [['INHALE', 3], ['EXHALE', 3]], cue: 'Lower back down, shoulders and legs up.' },
+    { id: 'sideplank', name: 'Side plank', kind: 'time', seconds: 45, sides: true, hold: true, beats: [['INHALE', 3], ['EXHALE', 3]], cue: 'Hips high, elbow under the shoulder.' },
+    { id: 'taps', name: 'Plank shoulder taps', kind: 'reps', reps: 20, total: true, beats: [['TAP', 1.5]], cue: 'Feet wide. Hips stay still.' }
   ],
   finisher: [
-    { id: 'climbers', name: 'Mountain climbers', kind: 'time', seconds: 30, cue: 'Fast knees, flat back.' },
-    { id: 'twists', name: 'Russian twists', kind: 'reps', reps: 20, total: true, beat: 1.5, cue: '{load} in both hands. Turn your chest, not just your arms.' },
-    { id: 'plank2', name: 'Plank', kind: 'time', seconds: 60, hold: true, cue: 'Last big one. Do not let the hips drop.' },
-    { id: 'vacuum', name: 'Stomach vacuum', kind: 'time', seconds: 20, min: 15, sets: 3, hold: true, cue: 'Breathe all the way out, pull the navel in.' },
-    { id: 'knees', name: 'Knees to chest', kind: 'time', seconds: 30, hold: true, cue: 'Hug them in. You did it.' }
+    { id: 'climbers', name: 'Mountain climbers', kind: 'time', seconds: 30, beats: [['LEFT', 0.5], ['RIGHT', 0.5]], cue: 'Fast knees, flat back.' },
+    { id: 'twists', name: 'Russian twists', kind: 'reps', reps: 20, total: true, beats: [['TURN', 1.5]], cue: '{load} in both hands. Turn your chest, not just your arms.' },
+    { id: 'plank2', name: 'Plank', kind: 'time', seconds: 60, hold: true, beats: [['INHALE', 3], ['EXHALE', 3]], cue: 'Last big one. Do not let the hips drop.' },
+    { id: 'vacuum', name: 'Stomach vacuum', kind: 'time', seconds: 20, min: 15, sets: 3, hold: true, beats: [['PULL IN', 3], ['HOLD', 2]], cue: 'Breathe all the way out, pull the navel in.' },
+    { id: 'knees', name: 'Knees to chest', kind: 'time', seconds: 30, hold: true, beats: [['INHALE', 4], ['EXHALE', 4]], cue: 'Hug them in. You did it.' }
   ]
 };
 
@@ -57,7 +58,7 @@ export const LEVELS = [
   {
     summary: 'Hollow body rocks, leg raises to a heel hover',
     patch: {
-      hollow: { name: 'Hollow body rocks', seconds: 30, min: 0, hold: false, cue: 'Stay a banana. Rock from the shoulders.' },
+      hollow: { name: 'Hollow body rocks', seconds: 30, min: 0, hold: false, beats: [['FORWARD', 1], ['BACK', 1]], cue: 'Stay a banana. Rock from the shoulders.' },
       legraise: { cue: 'Lower until your heels hover above the floor.' }
     }
   },

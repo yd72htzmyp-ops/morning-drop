@@ -175,12 +175,13 @@ form:not(.row) { display: grid; gap: 12px; } form:not(.row) label { display: fle
 .cue { font-size: 20px; margin-top: 4px; }
 .stage { flex: 1; min-height: 0; display: flex; gap: 12px; padding: 10px 16px; }
 .stage-left { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; text-align: center; }
-.count { font: 400 clamp(72px, 15vh, 124px)/1 var(--head); font-variant-numeric: tabular-nums; }
+.count { font: 400 clamp(60px, 12vh, 104px)/1 var(--head); font-variant-numeric: tabular-nums; }
 .count.last { color: var(--lime); animation: thump 1s infinite; }
 .count.pop { color: var(--lime); font-size: 64px; animation: pop .4s cubic-bezier(.2, 1.6, .4, 1); }
 @keyframes thump { 0% { transform: scale(1.16); } 40% { transform: none; } }
 @keyframes pop { from { transform: scale(.4); opacity: 0; } }
-.count-label { font-weight: 700; font-size: 20px; min-height: 27px; }
+.count-label { font-weight: 700; font-size: 18px; color: var(--dim); }
+.action { font: 400 34px/1.1 var(--head); text-transform: uppercase; color: var(--lime); min-height: 38px; } .action.second { color: #fff; }
 #pMascot { flex: 0 1 170px; min-height: 0; } #pMascot .mascot { height: 100%; max-width: 100%; }
 .resting #pLane { display: none; } .resting .count { font-size: 170px; }
 #pLane { width: 48%; height: 100%; border-radius: 16px; background: #131313; }

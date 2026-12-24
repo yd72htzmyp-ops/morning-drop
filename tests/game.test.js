@@ -97,7 +97,7 @@ test('version 1 data moves over without losing anything', () => {
   const old = { app: 'morning-drop', version: 1, startDate: MON, days: { [MON]: { status: 'FULL', xp: 600, seconds: 1200, level: 1, combo: 29, clean: true } }, routine: { finisher: [{ id: 'twists', name: 'Russian twists', kind: 'reps', reps: 20, total: true, beat: 1.4 }] } };
   const s = normalise(old);
   assert.equal(s.days[MON].xp, 600);
-  assert.equal(s.routine.finisher[0].beat, 1.5);
+  assert.deepEqual(s.routine.finisher[0].beats, [['TURN', 1.5]]);
   const once = normalise(s);
   assert.deepEqual(normalise(once), once);
 });

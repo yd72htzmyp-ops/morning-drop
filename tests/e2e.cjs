@@ -219,11 +219,11 @@ const server = http.createServer((req, res) => {
   /* Editor, export, import */
   await act(page, 'editor'); await shot(page, '17-editor');
   await page.locator('[data-edit="posture.6"]').click();
-  await page.fill('form [name=name]', '<b>Bird</b>'); await page.fill('form [name=reps]', '12');
+  await page.fill('form [name=name]', '<b>Bird</b>'); await page.fill('form [name=reps]', '12'); await page.fill('form [name=beats]', 'reach 1, hold 2');
   await shot(page, '18-move');
   await page.locator('text=Save move').click(); await page.clock.runFor(400);
   saved = await data(page);
-  check('routine edit is saved and shown as plain text', saved.routine.posture[6].reps === 12 && /<b>Bird<\/b>/.test(await page.locator('[data-name=editor]').textContent()));
+  check('routine edit is saved and shown as plain text', saved.routine.posture[6].reps === 12 && JSON.stringify(saved.routine.posture[6].beats) === '[["REACH",1],["HOLD",2]]' && /<b>Bird<\/b>/.test(await page.locator('[data-name=editor]').textContent()));
   await page.locator('[data-close]').click(); await page.clock.runFor(400);
 
   await page.evaluate(() => { navigator.canShare = undefined; });
@@ -258,6 +258,28 @@ const server = http.createServer((req, res) => {
   await page.clock.runFor(400);
   check('rest day moved to today', await page.locator('[data-day="2026-06-19"].rest').count() === 1);
   await shot(page, '20-rest-day');
+  await page.context().close();
+
+  // Straight to the abs, from the card and from inside the posture part.
+  page = await phone('2026-06-16T06:30:00', base({}));
+  await shot(page, '40-choices');
+  await act(page, 'abs');
+  check('abs only starts with the first ab move', /01 \/ Weighted crunch/.test(await title(page)));
+  check('no posture button in the abs', await page.locator('#pAbs').count() === 0);
+  await page.clock.runFor(4400);
+  check('the current block is spelled out', await page.locator('#pDo').textContent() === 'UP');
+  await page.clock.runFor(1000);
+  check('and follows the block', await page.locator('#pDo').textContent() === 'DOWN');
+  await shot(page, '41-crunch');
+  await page.context().close();
+
+  page = await phone('2026-06-16T06:30:00', base({}));
+  await act(page, 'start');
+  await page.clock.runFor(6000);
+  await page.locator('#pAbs').click(); await page.clock.runFor(300);
+  check('a tap on "straight to abs" does nothing', /Cat-cow/.test(await title(page)));
+  await hold(page, '#pAbs', 1100);
+  check('holding it jumps to the abs', /Weighted crunch/.test(await title(page)) && (await data(page)).session.mode === 'abs');
   await page.context().close();
 
   page = await phone('2026-06-16T06:30:00', base({ days: { ...run(1, 6), ...run(8, 13), ...run(15, 15) }, level: 3, maxLevel: 3, levelDays: 13 }));

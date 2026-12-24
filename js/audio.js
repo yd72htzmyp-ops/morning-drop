@@ -63,7 +63,12 @@ const beep = (...args) => { if (options.sound && running()) tone(...args); };
 const tune = (notes, step, opts) => notes.forEach((f, i) => beep(f, step * 1.8, { ...opts, delay: i * step }));
 
 export const sounds = {
-  beat: () => beep(180, 0.06, { type: 'triangle', volume: 0.2 }),
+  /* Each block sounds like what it asks for: the first action of a cycle glides up,
+     the next ones glide down, for as long as the action takes. Short ones are just a hit. */
+  block: (index, seconds, right) => {
+    beep(right ? 240 : 180, 0.06, { type: 'triangle', volume: 0.2 });
+    if (seconds >= 1) beep(index ? 390 : 260, Math.min(2.5, seconds * 0.9), { type: 'triangle', volume: 0.1, slideTo: index ? 260 : 390 });
+  },
   count: () => beep(740, 0.14),
   go: () => { beep(1180, 0.32); if (options.sound && running()) hiss(0.3, 0.14, 0, 3000); },
   done: () => tune([660, 880, 1320], 0.07),

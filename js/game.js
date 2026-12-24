@@ -20,7 +20,7 @@ export const BOSSES = [
   { id: 'later', name: 'Captain Later', taunt: 'Monday. Definitely Monday.' }
 ];
 export const HP_PER_DAY = 80;
-const DAMAGE = { full: 100, round: 40, plank: 25 };   // a session with every move done
+const DAMAGE = { full: 100, abs: 75, round: 40, plank: 25 };   // a session with every move done
 
 export const sessionDamage = s => Math.round(DAMAGE[s.mode] * s.done / s.steps.filter(x => x.type === 'move').length);
 

@@ -61,8 +61,6 @@ function openForm(state, part, index, changed) {
       <label>Type<select name="kind"><option value="reps" ${m.kind === 'reps' ? 'selected' : ''}>Reps</option><option value="time" ${m.kind === 'time' ? 'selected' : ''}>Timed</option></select></label>
       <div data-kind="reps" class="grid2">
         ${number('reps', 'Reps', m.reps ?? 10, 'min="1" max="200" step="1"')}
-        ${number('beat', 'Seconds per rep', m.beat ?? 2, 'min="0.5" max="20" step="any"')}
-        ${number('slow', 'Extra slow seconds', m.slow ?? 0, 'min="0" max="20" step="any"')}
       </div>
       <div data-kind="time" class="grid2">
         ${number('seconds', 'Seconds', m.seconds ?? 30, 'min="5" max="1800" step="1"')}
@@ -71,6 +69,7 @@ function openForm(state, part, index, changed) {
         ${check('hold', 'Levels add seconds', m.hold)}
       </div>
       ${check('sides', 'Per side (left and right)', m.sides)}
+      <label>Falling blocks: word and seconds<input name="beats" maxlength="90" autocapitalize="characters" value="${esc(m.beats.map(b => b.join(' ')).join(', '))}" placeholder="UP 1, LOWER 3" required></label>
       <label>Form cue<input name="cue" maxlength="120" value="${esc(m.cue)}"></label>
       <button class="btn primary">Save move</button>
       <button class="btn ghost" type="button" data-cancel>Cancel</button>
@@ -89,7 +88,9 @@ function openForm(state, part, index, changed) {
   form.onsubmit = e => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(form));
-    const next = cleanMove({ ...m, ...f, id: index >= 0 ? m.id : '', sides: 'sides' in f, hold: 'hold' in f });
+    const beats = f.beats.split(',').map(part => part.trim().match(/^(.+?)\s+(\d+(?:\.\d+)?)$/)).map(hit => hit && [hit[1], Number(hit[2])]);
+    if (beats.includes(null)) return toast('Write the blocks like this: UP 1, LOWER 3');
+    const next = cleanMove({ ...m, ...f, beats, id: index >= 0 ? m.id : '', sides: 'sides' in f, hold: 'hold' in f });
     if (index >= 0) list[index] = next; else list.push(next);
     closeOverlay(el);
     changed();

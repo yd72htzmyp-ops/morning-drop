@@ -3,9 +3,10 @@
  * Everything runs off one clock, `now` (seconds in the current step). It starts
  * below zero for the get-ready count, stops while paused, and drives the
  * countdown, the falling blocks and the sounds, so they can never drift apart.
+ * Every block is an instruction (UP, LOWER, INHALE...), see buildTimeline().
  */
 import { PARTS } from './config.js';
-import { completeMove, skipMove, targetText, classify } from './logic.js';
+import { completeMove, skipMove, jumpToAbs, cycleSeconds, targetText, classify } from './logic.js';
 import { mascot, bossArt } from './mascot.js';
 import { sounds, say, hush, playSixteenth, SIXTEENTH } from './audio.js';
 import { sessionDamage } from './game.js';
@@ -25,37 +26,48 @@ const TIERS = [[20, 'Unstoppable'], [10, 'On fire'], [5, 'Heating up']];
 const tier = combo => TIERS.filter(([from]) => combo >= from).length;   // 0 to 3
 const pad = n => String(n).padStart(2, '0');
 
-/* Work out when every block lands. Notes: {t, len, lane, label, big}. */
+/* Turn a move into blocks. Each block is one instruction: when it reaches the line,
+   do its word until it has drained away. Notes: {t, len, word, index, side}.
+   side is 0 (left), 1 (right) or null (full width); index is the place in the cycle. */
 export function buildTimeline(move) {
   const notes = [], segments = [];
+  const cycle = cycleSeconds(move);
   if (move.kind === 'reps') {
-    const labels = move.variants || (move.sides || move.total ? ['L', 'R'] : ['']);
+    const twoSided = move.sides || move.total;
     const count = move.reps * (move.sides ? 2 : move.variants ? move.variants.length : 1);
-    const period = move.beat + (move.slow || 0);
-    for (let i = 0; i < count; i++) {
-      // Y-T-W runs all Ys, then Ts, then Ws; left and right take turns.
-      const k = move.variants ? Math.floor(i / move.reps) : i % labels.length;
-      const lane = labels.length === 1 ? 1 : labels.length === 2 ? k * 2 : k % 3;
-      notes.push({ t: i * period + move.beat, len: move.slow || 0, lane, label: labels[k] });
+    for (let rep = 0; rep < count; rep++) {
+      let t = rep * cycle;
+      const side = twoSided ? rep % 2 : null;
+      // Y-T-W runs all Ys, then Ts, then Ws.
+      const variant = move.variants ? `${move.variants[Math.floor(rep / move.reps)]} ` : '';
+      move.beats.forEach(([word, len], index) => {
+        notes.push({ t, len, index, side, word: variant + word });
+        t += len;
+      });
     }
-    return { notes, segments, count, end: count * period };
+    return { notes, segments, count, cycle, end: count * cycle };
   }
   let t = 0;
   const sides = move.sides ? ['Left side', 'Right side'] : [''];
   const sets = move.sets || 1;
+  // LEFT / RIGHT beats, as in mountain climbers, get their own half of the lane.
+  const sideOf = word => (word === 'LEFT' ? 0 : word === 'RIGHT' ? 1 : null);
   for (let s = 0; s < sets; s++) {
-    sides.forEach((side, d) => {
+    sides.forEach((name, d) => {
       if (t) t += d ? SWITCH_GAP : SET_GAP;
-      const label = [sets > 1 ? `Hold ${s + 1} of ${sets}` : '', side].filter(Boolean).join(' · ');
-      segments.push({ start: t, end: t + move.seconds, min: move.min || 0, label, before: d ? 'Switch sides' : s ? 'Breathe' : 'Get ready' });
-      for (let i = 1; i <= move.seconds; i++) {
-        const big = i > move.seconds - 3;
-        notes.push({ t: t + i, len: 0, lane: big ? 1 : [0, 1, 2, 1][i % 4], label: '', big });
+      const label = [sets > 1 ? `Hold ${s + 1} of ${sets}` : '', name].filter(Boolean).join(' · ');
+      const end = t + move.seconds;
+      segments.push({ start: t, end, min: move.min || 0, label, before: d ? 'Switch sides' : s ? 'Breathe' : 'Get ready' });
+      for (let i = 0, at = t; at < end; i++) {
+        const [word, sec] = move.beats[i % move.beats.length];
+        const len = Math.min(sec, end - at);
+        notes.push({ t: at, len, index: i % move.beats.length, side: sideOf(word), word });
+        at += len;
       }
-      t += move.seconds;
+      t = end;
     });
   }
-  return { notes, segments, count: 0, end: t };
+  return { notes, segments, count: 0, cycle, end: t };
 }
 
 export class Player {
@@ -84,10 +96,9 @@ export class Player {
     const isRest = step.type === 'rest';
     this.flash = null;
     this.line = isRest
-      ? { notes: [], segments: [{ start: 0, end: step.seconds, min: 0, label: '', before: '' }], count: 0, end: step.seconds }
+      ? { notes: [], segments: [{ start: 0, end: step.seconds, min: 0, label: '', before: '' }], count: 0, cycle: 0, end: step.seconds }
       : buildTimeline(step.move);
     this.now = isRest ? 0 : -READY;
-    this.hits = 0;
     this.sparks = [];
     this.nextSixteenth = Math.ceil(this.now / SIXTEENTH);
 
@@ -113,13 +124,17 @@ export class Player {
         <div class="stage-left">
           <div class="count" id="pCount" aria-live="off"></div>
           <div class="count-label" id="pNote"></div>
+          <div class="action" id="pDo"></div>
           <div id="pMascot">${mascot(mood)}</div>
         </div>
         <canvas id="pLane" aria-hidden="true"></canvas>
       </div>
       <footer class="p-foot">
         ${isRest ? '' : '<button class="btn primary huge" id="pDone" disabled><i></i><span></span></button>'}
-        <button class="btn hold" id="pSkip"><i></i><span>${isRest ? 'Hold to end rest' : 'Hold to skip'}</span></button>
+        <div class="row">
+          <button class="btn hold" id="pSkip"><i></i><span>${isRest ? 'Hold to end rest' : 'Hold to skip'}</span></button>
+          ${step.part === 'posture' ? '<button class="btn hold" id="pAbs"><i></i><span>Hold: straight to abs</span></button>' : ''}
+        </div>
       </footer>
       <div class="pause" id="pPauseCard" hidden>
         ${mascot('sleepy')}<h1>Paused</h1><p>${this.why ? `You said: “${esc(this.why)}”` : 'Your spot is saved. The floor is waiting.'}</p>
@@ -127,7 +142,7 @@ export class Player {
         <button class="btn hold" id="pQuit"><i></i><span>Hold to stop here</span></button>
         <p class="small" id="pQuitNote"></p>
       </div>`;
-    this.els = Object.fromEntries(['Count', 'Note', 'Lane', 'Done', 'Mascot', 'Combo'].map(n => [n, $('#p' + n, this.root)]));
+    this.els = Object.fromEntries(['Count', 'Note', 'Do', 'Lane', 'Done', 'Mascot', 'Combo'].map(n => [n, $('#p' + n, this.root)]));
     this.sizeCanvas();
     $('#pPause', this.root).onclick = () => this.pause();
     $('#pResume', this.root).onclick = () => this.resume();
@@ -135,6 +150,8 @@ export class Player {
     // A press that began on the previous screen must not skip this one.
     const { index } = session;
     holdButton($('#pSkip', this.root), () => { if (session.index === index) this.skip(); });
+    const abs = $('#pAbs', this.root);
+    if (abs) holdButton(abs, () => { if (session.index === index) this.toAbs(); });
     holdButton($('#pQuit', this.root), () => this.quit());
     this.onSave(session);
     this.announce();
@@ -234,14 +251,10 @@ export class Player {
     }
     for (const n of notes) {
       if (!crossed(n.t)) continue;
-      if (!n.big) sounds.beat();
+      sounds.block(n.index, n.len, n.side === 1);
       this.burst(n);
     }
-    if (notes.length > 6 && !segments.length) {
-      const third = notes[notes.length - 3];
-      if (crossed(third.t - 0.5)) say('Last three.');
-    }
-    this.hits = notes.filter(n => n.t + n.len <= this.now).length;
+    if (!isRest) this.speakBeats(crossed);
 
     // Timed steps end by themselves; rep moves wait for the DONE tap.
     if (segments.length && this.now >= end) {
@@ -251,8 +264,21 @@ export class Player {
     }
   }
 
+  /* The coach says the actions of the first cycle, then counts reps, so you never have to look.
+     These lines cut off older ones: a word that comes late is worse than none. */
+  speakBeats(crossed) {
+    const { notes, count, cycle } = this.line;
+    const first = notes.slice(0, this.step.move.beats.length);
+    if (cycle >= 2) for (const n of first) if (crossed(n.t)) say(n.word.toLowerCase(), true);
+    for (let rep = 1; rep < count; rep++) {
+      if (!crossed(rep * cycle)) continue;
+      if (count - rep === 3) say('Last three.', true);
+      else if (cycle >= 2 || rep % 5 === 0) say(String(rep), true);
+    }
+  }
+
   updateText() {
-    const { Count, Note, Done } = this.els;
+    const { Count, Note, Do, Done } = this.els;
     const { segments, notes, count, end } = this.line;
     const { now, step } = this;
     const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
@@ -262,6 +288,11 @@ export class Player {
       Done.disabled = !enabled;
       $('i', Done).style.transform = `scaleX(${Math.min(1, Math.max(0, fill))})`;
     };
+
+    const active = notes.find(n => now >= n.t && now < n.t + n.len);
+    const side = active && active.side !== null && !['LEFT', 'RIGHT'].includes(active.word) ? ['Left ', 'Right '][active.side] : '';
+    set(Do, active ? side + active.word : now < 0 && notes.length ? `First: ${notes[0].word}` : '');
+    Do.classList.toggle('second', !!active && active.index % 2 === 1);
 
     if (now < 0) {
       set(Count, String(Math.ceil(-now)));
@@ -282,9 +313,8 @@ export class Player {
       const canEnd = seg.min > 0 && now - seg.start >= seg.min;
       return button(canEnd ? 'Done' : step.move?.hold ? 'Hold it' : 'Keep going', canEnd, (now - seg.start) / (seg.end - seg.start));
     }
-    const slow = notes.find(n => n.len && now >= n.t && now < n.t + n.len);
-    set(Count, String(this.hits));
-    set(Note, slow ? `${step.move.slowWord} ${Math.ceil(slow.t + slow.len - now)}` : now >= end ? 'Tap done' : `of ${count}`);
+    set(Count, String(Math.min(count, Math.floor(now / this.line.cycle) + 1)));   // the rep you are on
+    set(Note, now >= end ? 'Tap done' : `of ${count}`);
     const share = now / end;
     button(share >= DONE_AFTER ? 'Done' : 'Keep the beat', share >= DONE_AFTER, share);
     Done.classList.toggle('pulse', now >= end);
@@ -295,7 +325,7 @@ export class Player {
   /* Sparks fly off the hit line; more of them on a bigger combo. */
   burst(n) {
     const count = 5 + tier(this.session.combo) * 4;
-    const x = n.big ? this.w / 2 : (n.lane + 0.5) * this.w / 3;
+    const x = n.side === null ? this.w / 2 : (n.side + 0.5) * this.w / 2;
     for (let i = 0; i < count; i++) {
       this.sparks.push({ x, y: this.h - 34, vx: (Math.random() - 0.5) * 220, vy: -60 - Math.random() * 200, born: this.now, white: i % 3 === 0 });
     }
@@ -303,34 +333,35 @@ export class Player {
 
   draw() {
     const { g, w, h, now } = this;
-    const hitY = h - 34, speed = (hitY + 20) / FALL_SECONDS, laneW = w / 3;
+    const hitY = h - 34, speed = (hitY + 20) / FALL_SECONDS, half = w / 2;
     g.clearRect(0, 0, w, h);
-
-    g.fillStyle = 'rgba(255,255,255,.05)';
-    for (let i = 0; i < 3; i++) g.fillRect(i * laneW + 3, 0, laneW - 6, h);
+    if (this.line.notes.some(n => n.side !== null)) {
+      g.fillStyle = 'rgba(255,255,255,.12)';
+      g.fillRect(half - 1, 0, 2, hitY);
+    }
 
     let glow = 0;
     for (const n of this.line.notes) {
-      const y = hitY - (n.t - now) * speed;         // where the block's lower edge is
-      const held = n.len && now >= n.t && now < n.t + n.len;
-      if (now >= n.t) glow = Math.max(glow, held ? 1 : 1 - (now - n.t) / 0.25);
-      if (y < -10 || now >= n.t + n.len) continue;
-      const tall = Math.max(n.big ? 26 : 20, n.len * speed - 8);
-      const top = y - tall, bottom = Math.min(y, hitY);
-      if (bottom <= 0) continue;
-      const wide = n.big || n.lane === 1 && this.line.count > 0 && !n.label;
-      const x = wide ? 6 : n.lane * laneW + 6, width = wide ? w - 12 : laneW - 12;
-      g.fillStyle = n.big ? WHITE : LIME;
-      g.globalAlpha = n.len && !held ? 0.8 : 1;
+      const y = hitY - (n.t - now) * speed;          // the block's lower edge; it lands at n.t
+      const held = now >= n.t && now < n.t + n.len;
+      if (now >= n.t) glow = Math.max(glow, 1 - (now - n.t) / 0.25, held ? 0.45 : 0);
+      if (y < 0 || now >= n.t + n.len) continue;
+      const top = Math.max(-12, y - n.len * speed + 5), bottom = Math.min(y, hitY);
+      if (bottom <= top) continue;
+      const x = n.side === 1 ? half + 4 : 4, width = (n.side === null ? w : half) - 8;
+      // Lime for the first action of a cycle, white for the next: two colours, two actions.
+      g.fillStyle = n.index % 2 ? WHITE : LIME;
+      g.globalAlpha = held ? 1 : 0.72;
       g.beginPath();
-      if (g.roundRect) g.roundRect(x, top, width, bottom - top, 6); else g.rect(x, top, width, bottom - top);
+      if (g.roundRect) g.roundRect(x, top, width, bottom - top, 7); else g.rect(x, top, width, bottom - top);
       g.fill();
       g.globalAlpha = 1;
-      if (n.label && bottom - top > 16) {
+      const size = Math.min(n.side === null ? 30 : 20, (width - 8) / n.word.length * 1.9);
+      if (bottom - top > size + 4) {
         g.fillStyle = '#0d0d0d';
-        g.font = '16px Anton, sans-serif';
+        g.font = `${size}px Anton, sans-serif`;
         g.textAlign = 'center';
-        g.fillText(n.label, x + width / 2, bottom - 4);
+        g.fillText(n.word, x + width / 2, bottom - 8);
       }
     }
     // Hit line, flaring on every beat.
@@ -412,10 +443,18 @@ export class Player {
     this.showFlash('Skip', 'Combo lost');
   }
 
+  toAbs() {
+    if (this.flash !== null || this.paused || !jumpToAbs(this.session)) return;
+    hush();
+    this.moveCount = this.session.steps.filter(s => s.type === 'move').length;
+    this.showStep();
+  }
+
   showFlash(big, small) {
     this.flash = FLASH;
     this.line = { ...this.line, notes: [] };
     this.root.querySelectorAll('.p-foot button').forEach(b => { b.disabled = true; });
+    this.els.Do.textContent = '';
     this.els.Count.textContent = big;
     this.els.Count.className = `count pop ${big.length > 6 ? 'long' : ''}`;
     this.els.Note.textContent = small;

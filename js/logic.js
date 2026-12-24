@@ -97,7 +97,10 @@ export function moveAtLevel(move, rules) {
   return m;
 }
 
-/* mode: 'full' (everything), 'round' (one abs round) or 'plank' (60 sec, that's it). */
+/* Seconds for one rep. */
+export const cycleSeconds = m => m.beats.reduce((sum, [, sec]) => sum + sec, 0);
+
+/* mode: 'full' (everything), 'abs' (no posture part), 'round' (one abs round) or 'plank' (60 sec, that's it). */
 export function buildSession(state, mode, today) {
   const rules = levelRules(state.level);
   const steps = [];
@@ -107,7 +110,7 @@ export function buildSession(state, mode, today) {
 
   if (mode === 'plank') {
     steps.push({ type: 'move', part: 'finisher', number: 1, round: 0, rounds: 0,
-      move: { id: 'minplank', name: 'Plank', kind: 'time', seconds: 60, min: 0, sets: 1, cue: 'One minute. That is the whole deal.' } });
+      move: { id: 'minplank', name: 'Plank', kind: 'time', seconds: 60, min: 0, sets: 1, hold: true, beats: [['INHALE', 3], ['EXHALE', 3]], cue: 'One minute. That is the whole deal.' } });
   } else {
     const rounds = mode === 'round' ? 1 : rules.rounds;
     if (mode === 'full') state.routine.posture.forEach(m => add('posture', m));
@@ -115,15 +118,28 @@ export function buildSession(state, mode, today) {
       state.routine.circuit.forEach(m => add('circuit', m, r, rounds));
       if (r < rounds) steps.push({ type: 'rest', seconds: rules.rest, round: r, rounds });
     }
-    if (mode === 'full') state.routine.finisher.forEach(m => add('finisher', m));
+    if (mode !== 'round') state.routine.finisher.forEach(m => add('finisher', m));
   }
   return { date: today, mode, level: state.level, steps, index: 0, done: 0, skipped: 0, circuitDone: 0, combo: 0, maxCombo: 0, moveXp: 0, activeMs: 0,
     pauses: 0, early: 0, cutRest: 0 };
 }
 
+/* Cut the rest of the posture part out of a running session and go to the abs.
+   Moves already done stay done, and the combo survives: this is a choice, not a skipped move. */
+export function jumpToAbs(session) {
+  const rest = session.steps.slice(session.index).filter(s => s.part !== 'posture');
+  if (session.mode !== 'full' || session.steps[session.index].part !== 'posture' || !rest.length) return false;
+  session.steps = [...session.steps.slice(0, session.index), ...rest];
+  let number = 0;
+  for (const step of session.steps) if (step.type === 'move') step.number = ++number;
+  session.mode = 'abs';
+  return true;
+}
+
 export function targetText(m) {
   if (m.kind === 'reps') {
-    const slow = m.slow ? ` · ${m.slow}-sec ${m.slowWord.toLowerCase()}` : '';
+    const long = m.beats.find(([, sec]) => sec >= 3);
+    const slow = long ? ` · ${long[1]}-sec ${long[0].toLowerCase()}` : '';
     const unit = m.sides ? 'per side' : m.variants ? 'of each' : m.total ? 'total' : 'reps';
     return `${m.reps} ${unit}${slow}`;
   }
@@ -135,7 +151,7 @@ export function targetText(m) {
 export function sessionSeconds(session) {
   return session.steps.reduce((sum, { type, seconds, move }) => {
     if (type === 'rest') return sum + seconds;
-    if (move.kind === 'reps') return sum + 5 + move.reps * (move.sides ? 2 : 1) * (move.variants?.length || 1) * (move.beat + (move.slow || 0));
+    if (move.kind === 'reps') return sum + 5 + move.reps * (move.sides ? 2 : 1) * (move.variants?.length || 1) * cycleSeconds(move);
     return sum + 5 + move.seconds * (move.sides ? 2 : 1) * (move.sets || 1);
   }, 0);
 }
@@ -161,7 +177,7 @@ export function skipMove(session) {
 export function classify(session) {
   const moves = session.steps.filter(s => s.type === 'move');
   if (session.mode === 'plank') return session.done ? 'MINIMUM' : null;
-  if (session.mode === 'full' && session.done >= moves.length * FULL_SHARE) return 'FULL';
+  if (['full', 'abs'].includes(session.mode) && session.done >= moves.length * FULL_SHARE) return 'FULL';
   const oneRound = moves.filter(s => s.part === 'circuit' && s.round === 1).length;
   return session.circuitDone >= oneRound * FULL_SHARE ? 'MINIMUM' : null;
 }
