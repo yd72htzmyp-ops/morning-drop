@@ -307,6 +307,12 @@ const server = http.createServer((req, res) => {
   check('and then stays away', await page.locator('[data-name=notdone]').isVisible());
   await page.context().close();
 
+  page = await phone('2026-12-24T06:30:00', base({ startDate: '2026-12-23' }));
+  await page.reload();
+  const dayOne = await data(page);
+  check('day one shows as a full day after a reload', dayOne.days['2026-12-23'].status === 'FULL' && await page.locator('[data-day="2026-12-23"].full').count() === 1);
+  await page.context().close();
+
   page = await phone('2026-06-16T06:30:00', base({ days: { ...run(1, 6), ...run(8, 13), ...run(15, 15) } }));
   await act(page, 'dodge'); await act(page, 'promise'); await page.clock.runFor(400);
   await act(page, 'sick'); await page.locator('[data-name=confirm] [data-yes]').click(); await page.clock.runFor(4000);
@@ -327,7 +333,8 @@ const server = http.createServer((req, res) => {
     for (let i = 0; await page.locator('#player').isVisible(); i++) {
       const bad = await page.evaluate(() => {
         const lane = document.querySelector('#pLane'), foot = document.querySelector('.p-foot').getBoundingClientRect();
-        return [document.documentElement.scrollWidth > innerWidth && 'sideways scroll', foot.bottom > innerHeight + 1 && 'buttons cut off',
+        return [document.documentElement.scrollWidth > innerWidth && 'sideways scroll',
+          !lane.closest('.resting') && document.querySelector('#pMascot svg').getBoundingClientRect().right > lane.getBoundingClientRect().left && 'mascot behind the lane', foot.bottom > innerHeight + 1 && 'buttons cut off',
           !lane.closest('.resting') && lane.clientHeight < 120 && `lane only ${lane.clientHeight}px`].filter(Boolean).join();
       });
       assert.equal(bad, '', `${w}x${h} ${await title(page)}`);

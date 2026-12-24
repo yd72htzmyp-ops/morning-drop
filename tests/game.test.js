@@ -101,3 +101,20 @@ test('version 1 data moves over without losing anything', () => {
   const once = normalise(s);
   assert.deepEqual(normalise(once), once);
 });
+
+test('day one is credited once, only on a phone that had the app that day', () => {
+  const D1 = '2026-12-23', next = '2026-12-24';
+  const s = { ...freshState(), startDate: D1 };
+  assert.equal(G.creditDayOne(s, next), true);
+  assert.deepEqual([s.days[D1].status, s.levelDays, L.streakInfo(s, next).current], ['FULL', 1, 1]);
+  const saved = structuredClone(s);
+  assert.equal(G.creditDayOne(s, next), false);
+  assert.deepEqual(s, saved);
+  assert.equal(G.creditDayOne({ ...freshState(), startDate: next }, next), false);
+  const real = { ...freshState(), startDate: D1, days: { [D1]: { status: 'FULL', xp: 512 } } };
+  assert.equal(G.creditDayOne(real, next), false);
+  assert.equal(real.days[D1].xp, 512);
+  const partial = { ...freshState(), startDate: D1, levelDays: 1, days: { [D1]: { status: 'MINIMUM', xp: 25, seconds: 60, level: 1 } } };
+  G.creditDayOne(partial, next);
+  assert.deepEqual([partial.days[D1].status, partial.levelDays], ['FULL', 1]);
+});

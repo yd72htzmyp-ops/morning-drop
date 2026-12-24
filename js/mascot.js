@@ -1,7 +1,9 @@
-/* Zest, the mascot: a round lime with a headband and trainers, drawn from scratch.
+/* Zest, the mascot: a seriously ripped lime with a headband and trainers, drawn from scratch.
+   Faces and headgear are drawn at full size and scaled down onto his shoulders (HEAD).
    mascot(mood) returns an SVG string; css/styles.css animates its parts.
    Moods: happy, party, focus, sweaty, sleepy, sad, sick. */
-const INK = '#0d0d0d', LIME = '#d4ff3a', SHADE = '#a9d11f', WHITE = '#fff';
+const INK = '#0d0d0d', LIME = '#d4ff3a', SHADE = '#a9d11f', CUT = '#6f8c10', WHITE = '#fff';
+const HEAD = 'translate(42 -9) scale(.58)';
 const line = (d, w = 6, color = INK) => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
 
 const openEyes = `<g class="blink"><ellipse cx="80" cy="104" rx="8" ry="12" fill="${INK}"/><ellipse cx="120" cy="104" rx="8" ry="12" fill="${INK}"/>
@@ -39,32 +41,58 @@ let worn = [];
 /* Zest looks the same on every screen, so the outfit is set once. */
 export const wear = gear => { worn = gear; };
 
+/* One arm: shoulder, elbow and fist, with a bicep whose size says how hard it is flexed. */
+function arm([sx, sy], [ex, ey], [fx, fy], bicep) {
+  const path = `M${sx} ${sy} L${ex} ${ey} L${fx} ${fy}`;
+  const [bx, by] = [(sx + ex) / 2, (sy + ey) / 2 - (bicep > 11 ? 6 : 0)];
+  const shape = (grow, color) => line(path, 15 + grow, color)
+    + `<circle cx="${bx}" cy="${by}" r="${bicep + grow / 2}" fill="${color}"/><circle cx="${sx}" cy="${sy}" r="${14 + grow / 2}" fill="${color}"/><circle cx="${fx}" cy="${fy}" r="${9.5 + grow / 2}" fill="${color}"/>`;
+  // A dark copy underneath separates the arm from the torso.
+  return shape(6, INK) + shape(0, LIME)
+    + line(`M${bx - bicep * 0.6} ${by + bicep * 0.55} Q${bx} ${by + bicep * 0.95} ${bx + bicep * 0.6} ${by + bicep * 0.55}`, 3, CUT);
+}
+const mirror = points => points.map(([x, y]) => [200 - x, y]);
+const FLEXED = [[53, 101], [22, 104], [27, 66]], DOWN = [[53, 101], [34, 128], [42, 156]], LIMP = [[56, 104], [44, 132], [46, 162]];
+const pair = (left, right, l, r) => arm(...left, l) + arm(...mirror(right), r);
 const ARMS = {
-  party: 'M42 100 Q20 82 22 54 M158 100 Q180 82 178 54',
-  happy: 'M40 118 Q18 124 20 142 M160 112 Q182 104 180 80',
-  sad: 'M42 122 Q28 140 32 160 M158 122 Q172 140 168 160',
-  rest: 'M40 118 Q20 128 26 146 M160 118 Q180 128 174 146'
+  party: pair(FLEXED, FLEXED, 15, 15),
+  happy: pair(DOWN, FLEXED, 11, 15),
+  sad: pair(LIMP, LIMP, 10, 10),
+  rest: pair(DOWN, DOWN, 11, 11)
 };
+
+/* Wide shoulders, narrow waist, chest and a six-pack. */
+const TORSO = `<path d="M56 88 Q100 78 144 88 Q156 104 146 126 Q134 146 130 164 H70 Q66 146 54 126 Q44 104 56 88z" fill="${LIME}"/>
+  <path d="M144 88 Q156 104 146 126 Q134 146 130 164 H116 Q134 130 134 87z" fill="${SHADE}" opacity=".6"/>`
+  + line('M100 97 V160 M63 113 Q81 128 100 118 Q119 128 137 113', 3.6, CUT)
+  + line('M81 132 Q90 136 100 132 Q110 136 119 132 M82 144 Q91 148 100 144 Q109 148 118 144 M83 155 Q91 159 100 155 Q109 159 117 155 M72 130 Q77 146 79 160 M128 130 Q123 146 121 160', 3, CUT);
+const LEGS = line('M85 168 L80 186 M115 168 L120 186', 19, LIME) + `<path d="M69 160 H131 L133 178 H104 L100 170 L96 178 H67z" fill="${WHITE}"/>
+  <path d="M60 200 q0 -15 17 -15 h13 v15z M140 200 q0 -15 -17 -15 h-13 v15z" fill="${WHITE}"/>`;
 
 const blanket = `<path d="M34 128 Q100 156 166 128 Q178 160 170 190 Q100 200 30 190 Q22 160 34 128z" fill="${WHITE}"/>`
   + line('M34 128 Q100 156 166 128', 7, '#cfcfcf') + line('M66 143 L60 192 M100 147 V195 M134 143 L140 192 M30 166 Q100 184 170 166', 3, '#cfcfcf');
 
 export function mascot(mood = 'happy', gear = worn) {
   const face = FACES[mood] || FACES.happy;
+  const draw = (ids, from) => ids.filter(id => gear.includes(id)).map(id => from[id]).join('');
   return `<svg class="mascot ${mood}" viewBox="0 0 200 206" role="img" aria-label="Zest the lime looks ${mood}">
-    <ellipse class="shadow" cx="100" cy="199" rx="52" ry="6" fill="#000" opacity=".5"/>
-    ${['flames', 'cape'].filter(id => gear.includes(id)).map(id => BEHIND[id]).join('')}
-    <g class="legs">${line('M80 168 V188 M120 168 V188', 8, SHADE)}
-      <path d="M62 196 q0 -14 16 -14 h10 v14z M138 196 q0 -14 -16 -14 h-10 v14z" fill="${WHITE}"/></g>
+    <ellipse class="shadow" cx="100" cy="201" rx="56" ry="5" fill="#000" opacity=".5"/>
+    ${draw(['flames', 'cape'], BEHIND)}
+    <g class="legs">${LEGS}</g>
     <g class="body">
-      ${line(ARMS[mood] || ARMS.rest, 9, SHADE)}
-      <path d="M100 44 Q96 20 72 18 Q74 42 100 44z" fill="${LIME}"/><path d="M100 44 Q106 26 126 28 Q122 46 100 44z" fill="${SHADE}"/>
-      <path d="M100 38 C146 38 166 70 166 108 C166 148 140 174 100 174 C60 174 34 148 34 108 C34 70 54 38 100 38z" fill="${LIME}"/>
-      <path d="M150 74 C160 116 140 156 86 172 C140 180 166 148 166 108 C166 94 160 82 150 74z" fill="${SHADE}" opacity=".6"/>
-      <path d="M44 72 Q100 54 156 72 L160 86 Q100 68 40 86z" fill="${WHITE}"/>
-      ${face}
-      ${Object.keys(FRONT).filter(id => gear.includes(id)).map(id => FRONT[id]).join('')}
-      ${mood === 'sick' ? blanket : ''}
+      ${TORSO}
+      ${ARMS[mood] || ARMS.rest}
+      <g transform="translate(0 -48)">${draw(['medal'], FRONT)}</g>
+      <g transform="${HEAD}">
+        <path d="M100 44 Q96 20 72 18 Q74 42 100 44z" fill="${LIME}"/><path d="M100 44 Q106 26 126 28 Q122 46 100 44z" fill="${SHADE}"/>
+        <path d="M100 38 C146 38 166 70 166 108 C166 148 140 174 100 174 C60 174 34 148 34 108 C34 70 54 38 100 38z" fill="${LIME}" stroke="${INK}" stroke-width="6"/>
+        <path d="M150 74 C160 116 140 156 86 172 C140 180 166 148 166 108 C166 94 160 82 150 74z" fill="${SHADE}" opacity=".6"/>
+        <path d="M44 72 Q100 54 156 72 L160 86 Q100 68 40 86z" fill="${WHITE}"/>
+        ${face}
+        ${draw(['shades', 'crown'], FRONT)}
+      </g>
+      ${draw(['bolts'], FRONT)}
+      ${mood === 'sick' ? `<g transform="translate(0 -62) scale(1 1.27)">${blanket}</g>` : ''}
     </g>
   </svg>`;
 }

@@ -789,6 +789,7 @@ setInterval(() => { if (!document.hidden && !player && D.today() !== today) wake
 function boot() {
   applySound();
   settleOldSession();
+  if (!firstLaunch) G.creditDayOne(state, today);
   L.awardBadges(state, today);
   persist();
   render();

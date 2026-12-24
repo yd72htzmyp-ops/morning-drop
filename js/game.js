@@ -121,6 +121,19 @@ export function finishSession(state, session, today, minutes) {
   };
 }
 
+/* The owner's very first session, played on 23 December 2026 and confirmed by them. It is
+   added only when a phone that already had the app that day does not show it as FULL,
+   so it changes nothing for anyone else and nothing when the session saved normally. */
+const DAY_ONE = '2026-12-23';
+export function creditDayOne(state, today) {
+  if (today < DAY_ONE || state.startDate > DAY_ONE || state.days[DAY_ONE]?.status === 'FULL') return false;
+  const session = L.buildSession({ ...state, level: 1 }, 'abs', DAY_ONE);
+  for (; session.index < session.steps.length; session.index++) if (session.steps[session.index].type === 'move') L.completeMove(session);
+  session.activeMs = L.sessionSeconds(session) * 1000;
+  Object.assign(session, { pauses: 1, early: 1, cutRest: 1 });   // claim no quests that cannot be known
+  return !!finishSession(state, session, today, 24 * 60);
+}
+
 /* ---------- What is coming next ---------- */
 
 export const MILESTONES = [3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 300, 365];

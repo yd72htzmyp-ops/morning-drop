@@ -2,7 +2,7 @@
    in the background and used the next time the app opens.
    >>> Bump VERSION whenever any file changes, or phones keep the old one. <<<
    Other apps share this github.io address, so only caches with our prefix are touched. */
-const VERSION = 'v4';
+const VERSION = 'v5';
 const PREFIX = 'morningdrop-';
 const CACHE = PREFIX + VERSION;
 // The coach's recordings (2 MB) have their own cache, so an app update does not download them again.
