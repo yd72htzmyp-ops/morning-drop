@@ -35,6 +35,17 @@ const server = http.createServer((req, res) => {
     await page.clock.install({ time: new Date(time) });
     // Ten frames a second is plenty for the rules and keeps the long workouts quick to simulate.
     await page.addInitScript(() => { window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 100); });
+    // Listen in on the coach and the synth.
+    await page.addInitScript(() => {
+      window.speechLog = [];
+      const speak = speechSynthesis.speak.bind(speechSynthesis);
+      speechSynthesis.speak = u => { speechLog.push(u.text); speak(u); };
+      window.oscillators = 0;
+      const make = AudioContext.prototype.createOscillator;
+      AudioContext.prototype.createOscillator = function () { window.oscillators++; return make.call(this); };
+      const toBlob = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (done, ...rest) { return toBlob.call(this, b => { done(b); setTimeout(() => { window.proofReady = true; }); }, ...rest); };
+    });
     if (saved) await page.addInitScript(s => { if (!localStorage.getItem('morningdrop.v1')) localStorage.setItem('morningdrop.v1', s); }, JSON.stringify(saved));
     await page.goto(url);
     // Pretend to have a notch and a home bar (older phones and Safari's own bars leave no insets).
@@ -51,7 +62,7 @@ const server = http.createServer((req, res) => {
     await page.mouse.up();
   };
   const title = page => page.locator('.p-title h1').textContent();
-  const base = extra => ({ app: 'morning-drop', version: 1, startDate: '2026-06-01', days: {}, ...extra });
+  const base = extra => ({ app: 'morning-drop', version: 1, startDate: '2026-06-01', reportSeen: '2026-06-15', days: {}, ...extra });
   const full = { status: 'FULL', xp: 600, seconds: 1300, level: 1, combo: 29, clean: true };
   const run = (from, to, d = full) => Object.fromEntries(Array.from({ length: to - from + 1 }, (_, i) => [`2026-06-${String(from + i).padStart(2, '0')}`, d]));
 
@@ -61,17 +72,21 @@ const server = http.createServer((req, res) => {
   page = await phone('2026-06-03T06:30:00');
   await shot(page, '01-welcome');
   await act(page, 'welcome');
-  await page.clock.runFor(400);
+  await page.fill('[data-name=why] input', 'To <i>feel</i> strong');
+  await shot(page, '01b-why');
+  await page.locator('[data-name=why] form button').click();
+  await page.clock.runFor(700);
   check('"Today\'s not done" card opens', await page.locator('[data-name=notdone]').isVisible());
   await shot(page, '02-not-done');
   await page.mouse.click(195, 60);
   check('tapping around does not dismiss it', await page.locator('[data-name=notdone]').isVisible());
   await act(page, 'dodge');
-  check('"Not now" talks back first', /Later is how/.test(await page.locator('[data-name=notdone] h1').textContent()));
+  check('"Not now" talks back first', /To <i>feel<\/i> strong/.test(await page.locator('[data-name=notdone] .why').textContent()));
   await shot(page, '03-dodge');
 
   /* ---------- Guided mode safety ---------- */
   await act(page, 'start');
+  check('the coach announces the move', await page.evaluate(() => speechLog.some(t => /Cat-cow\. 60 seconds/.test(t))));
   check('starts on 01 / Cat-cow', /01 \/ Cat-cow/.test(await title(page)));
   await page.clock.runFor(8000);
   await shot(page, '04-timed');
@@ -127,13 +142,24 @@ const server = http.createServer((req, res) => {
   check('DONE stays locked early in a rep move', locked);
   check('there is a rest between rounds', sawRest);
   await page.clock.runFor(1500);
+  check('music and boss damage ran during the workout', await page.evaluate(() => window.oscillators > 500 && speechLog.some(t => /Snooze has \d+ health/.test(t))));
   check('end screen appears', await page.locator('[data-name=end]').isVisible());
   await shot(page, '10-end');
   saved = await data(page);
   check('day saved as FULL with XP and minutes', saved.days['2026-06-03'].status === 'FULL' && saved.days['2026-06-03'].xp > 400 && saved.days['2026-06-03'].seconds > 600);
   console.log('   session length with DONE tapped as soon as it unlocks:', Math.round(saved.days['2026-06-03'].seconds / 60), 'min');
+  check('the boss took damage and quests were scored', saved.days['2026-06-03'].damage >= 80 && !saved.days['2026-06-03'].quests.includes('nododge'));
+  await page.locator('[data-effort="2"]').click();
+  check('effort is saved', (await data(page)).days['2026-06-03'].effort === 2);
+  await page.evaluate(() => { navigator.canShare = undefined; });
+  for (let i = 0; i < 40 && !(await page.evaluate(() => window.proofReady)); i++) await page.waitForTimeout(50);
+  const [proof] = await Promise.all([page.waitForEvent('download'), act(page, 'proof')]);
+  if (SHOTS) await proof.saveAs(path.join(SHOTS, 'proof.png'));
+  check('proof picture is made', proof.suggestedFilename() === 'morning-drop.png');
+  await page.locator('[data-name=end] .panel').evaluate(el => el.scrollTo(0, 9999)); await shot(page, '10b-end-bottom');
   await act(page, 'close');
   await shot(page, '11-home-done');
+  await page.locator('#screen').evaluate(el => el.scrollTo(0, 820)); await shot(page, '11b-boss');
   await page.reload();
   check('history survives a reload', (await data(page)).days['2026-06-03'].status === 'FULL' && !await page.locator('[data-name=notdone]').count());
   await page.context().close();
@@ -178,8 +204,17 @@ const server = http.createServer((req, res) => {
   check('weigh-in corrects this week instead of adding a second', saved.weights.length === 7 && Math.abs(saved.weights[6].kg - 79.6) < 0.1);
   for (const pose of await page.locator('[data-pose]').all()) await pose.click();
   check('photo set is logged', (await data(page)).photos.last === '2026-06-19');
+  await page.locator('#screen').evaluate(el => el.scrollTo(0, 380)); await shot(page, '14b-stats');
   await page.locator('[data-tab=badges]').click(); await shot(page, '15-badges');
+  await page.locator('[data-gear=shades]').click();
+  check('gear can be taken off', (await data(page)).gearOff.includes('shades'));
   await page.locator('[data-tab=settings]').click(); await shot(page, '16-settings');
+
+  await act(page, 'alarm'); await shot(page, '16b-alarm');
+  await page.locator('[data-name=alarm] select').selectOption('0715');
+  const alarm = await page.evaluate(async () => (await fetch(document.querySelector('[data-name=alarm] a').href)).text());
+  check('alarm file repeats at the chosen time', /DTSTART:\d{8}T071500/.test(alarm) && /RRULE:FREQ=WEEKLY/.test(alarm));
+  await act(page, 'close'); await page.clock.runFor(400);
 
   /* Editor, export, import */
   await act(page, 'editor'); await shot(page, '17-editor');
@@ -197,7 +232,7 @@ const server = http.createServer((req, res) => {
   await page.context().close();
 
   page = await phone('2026-06-20T06:30:00');
-  await act(page, 'welcome'); await page.clock.runFor(400);
+  await act(page, 'welcome'); await page.locator('[data-later]').click(); await page.clock.runFor(700);
   await act(page, 'dodge'); await act(page, 'promise'); await page.clock.runFor(400);
   await page.locator('[data-tab=settings]').click();
   await page.setInputFiles('#importFile', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"a":1}') });
@@ -240,6 +275,16 @@ const server = http.createServer((req, res) => {
   await page.clock.fastForward('24:00:00');
   await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
   check('next morning it asks again without a restart', await page.locator('[data-name=notdone]').isVisible());
+  await page.context().close();
+
+  // Everything unlocked, new week: the report comes first.
+  page = await phone('2026-06-16T06:30:00', base({ reportSeen: null, why: 'For me', days: { ...run(1, 6, { ...full, xp: 9000 }), ...run(8, 10), ...run(12, 13), ...run(15, 15) } }));
+  check('weekly report shows once', await page.locator('[data-name=report] .grade').textContent() === 'A');
+  await shot(page, '30-report');
+  await page.locator('[data-next]').click(); await page.clock.runFor(700);
+  await shot(page, '31-not-done-geared');
+  await page.reload();
+  check('and then stays away', await page.locator('[data-name=notdone]').isVisible());
   await page.context().close();
 
   page = await phone('2026-06-16T06:30:00', base({ days: { ...run(1, 6), ...run(8, 13), ...run(15, 15) } }));

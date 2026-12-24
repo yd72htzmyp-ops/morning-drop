@@ -6,8 +6,9 @@
  */
 import { PARTS } from './config.js';
 import { completeMove, skipMove, targetText, classify } from './logic.js';
-import { mascot } from './mascot.js';
-import { sounds } from './audio.js';
+import { mascot, bossArt } from './mascot.js';
+import { sounds, say, hush, playSixteenth, SIXTEENTH } from './audio.js';
+import { sessionDamage } from './game.js';
 import { $, esc, holdButton } from './ui.js';
 
 const LIME = '#d4ff3a', WHITE = '#ffffff';
@@ -17,6 +18,11 @@ const SET_GAP = 8;         // seconds to breathe between holds
 const FLASH = 1.2;         // "done" moment between moves
 const DONE_AFTER = 0.5;    // DONE unlocks after this share of the reps
 const FALL_SECONDS = 3.2;  // time a block takes from the top to the hit line
+const LOOKAHEAD = 0.15;    // music is scheduled this far ahead, so a slow frame cannot stutter it
+const PRAISE = ['Clean', 'Solid', 'Yes', 'Strong', 'Sharp', 'Again', 'Locked in', 'Beast'];
+/* Combo tiers change the lane, the music and what the coach says. */
+const TIERS = [[20, 'Unstoppable'], [10, 'On fire'], [5, 'Heating up']];
+const tier = combo => TIERS.filter(([from]) => combo >= from).length;   // 0 to 3
 const pad = n => String(n).padStart(2, '0');
 
 /* Work out when every block lands. Notes: {t, len, lane, label, big}. */
@@ -53,9 +59,11 @@ export function buildTimeline(move) {
 }
 
 export class Player {
-  /* onSave(session) after every step, onEnd(session) when finished, onLeave() when parked. */
-  constructor({ session, root, onSave, onEnd, onLeave }) {
-    Object.assign(this, { session, root, onSave, onEnd, onLeave });
+  /* onSave(session) after every step, onEnd(session) when finished, onLeave() when parked.
+     boss is this week's boss, or null; why is the user's own reason. */
+  constructor({ session, root, boss, why, onSave, onEnd, onLeave }) {
+    Object.assign(this, { session, root, boss, why, onSave, onEnd, onLeave });
+    this.sparks = [];
     this.moveCount = session.steps.filter(s => s.type === 'move').length;
     this.paused = false;
     this.over = false;
@@ -80,11 +88,14 @@ export class Player {
       : buildTimeline(step.move);
     this.now = isRest ? 0 : -READY;
     this.hits = 0;
+    this.sparks = [];
+    this.nextSixteenth = Math.ceil(this.now / SIXTEENTH);
 
     const round = step.rounds ? ` · Round ${step.round}/${step.rounds}` : '';
     const next = session.steps[session.index + 1];
     const mood = isRest ? 'sleepy' : session.level >= 4 || step.part === 'finisher' ? 'sweaty' : step.part === 'posture' ? 'happy' : 'focus';
     const partNumber = pad(Object.keys(PARTS).indexOf(step.part) + 1);
+    this.root.className = `tier-${tier(session.combo)}`;
     this.root.innerHTML = `
       <div class="topbar"><i id="pBar" style="width:${(this.movesPassed() / this.moveCount) * 100}%"></i></div>
       <header class="p-head">
@@ -92,6 +103,7 @@ export class Player {
         <span class="label">${isRest ? `Rest${round}` : `${partNumber} / ${PARTS[step.part]}${round}`}</span>
         <span class="combo ${session.combo > 1 ? 'on' : ''}" id="pCombo"><b>${session.combo}</b> combo</span>
       </header>
+      ${this.boss ? `<div class="p-boss" id="pBoss">${bossArt(this.boss.id, this.bossHp() === 0)}<div class="grow"><small>${esc(this.boss.name)}</small><div class="hp"><i style="width:${this.bossHp() / this.boss.max * 100}%"></i></div></div><b>${this.bossHp()}</b></div>` : ''}
       <div class="p-title">
         <h1>${isRest ? 'Rest' : `<em>${pad(step.number)} /</em> ${esc(step.move.name)}`}</h1>
         <p class="target">${isRest ? `${step.seconds} sec` : esc(targetText(step.move))}</p>
@@ -110,7 +122,7 @@ export class Player {
         <button class="btn hold" id="pSkip"><i></i><span>${isRest ? 'Hold to end rest' : 'Hold to skip'}</span></button>
       </footer>
       <div class="pause" id="pPauseCard" hidden>
-        ${mascot('sleepy')}<h1>Paused</h1><p>Your spot is saved. The floor is waiting.</p>
+        ${mascot('sleepy')}<h1>Paused</h1><p>${this.why ? `You said: “${esc(this.why)}”` : 'Your spot is saved. The floor is waiting.'}</p>
         <button class="btn primary huge" id="pResume">Keep going</button>
         <button class="btn hold" id="pQuit"><i></i><span>Hold to stop here</span></button>
         <p class="small" id="pQuitNote"></p>
@@ -125,6 +137,27 @@ export class Player {
     holdButton($('#pSkip', this.root), () => { if (session.index === index) this.skip(); });
     holdButton($('#pQuit', this.root), () => this.quit());
     this.onSave(session);
+    this.announce();
+  }
+
+  /* Health left after this session's hits so far. The daily best counts, not the sum. */
+  bossHp() {
+    return Math.max(0, this.boss.hp - Math.max(0, sessionDamage(this.session) - this.boss.already));
+  }
+
+  /* The coach reads out each screen, so the phone can lie on the floor. */
+  announce() {
+    const { step, session } = this;
+    const spoken = m => targetText(m).replace('·', ',').replaceAll('-sec', ' second').replaceAll(' sec', ' seconds').replace('–', ' to ').replace(' × ', ' times ');
+    if (step.type === 'rest') {
+      const { move } = session.steps[session.index + 1];
+      const boss = this.boss && (this.bossHp() ? `${this.boss.name} has ${this.bossHp()} health left.` : `${this.boss.name} is down.`);
+      say(`Rest. Round ${step.round} done. ${boss || ''} Next, ${move.name}.`);
+      return;
+    }
+    const isLast = session.index === session.steps.length - 1 && this.moveCount > 1;
+    const finisher = step.part === 'finisher' && this.moveCount > 1 && session.steps[session.index - 1]?.part !== 'finisher';
+    say(`${finisher ? 'Finisher. This is where it counts. ' : isLast ? `Last one.${this.why ? ` Remember why. ${this.why}.` : ''} ` : ''}${step.move.name}. ${spoken(step.move)}. ${step.move.cue}`);
   }
 
   movesPassed() {
@@ -162,9 +195,23 @@ export class Player {
     requestAnimationFrame(this.frame);
   }
 
+  /* The music follows the step clock: it pauses with it and lands on the same beats as the blocks. */
+  playMusic() {
+    const { step, session, line } = this;
+    // Catch up silently after a jump instead of firing a burst of old notes.
+    this.nextSixteenth = Math.max(this.nextSixteenth, Math.ceil(this.now / SIXTEENTH));
+    const energy = step.type === 'rest' || step.part === 'posture' ? 0 : step.part === 'finisher' || session.combo >= 10 ? 2 : 1;
+    while (this.nextSixteenth * SIXTEENTH < this.now + LOOKAHEAD) {
+      const at = this.nextSixteenth * SIXTEENTH;
+      if (!line.segments.length || at < line.end) playSixteenth(this.nextSixteenth, at - this.now, energy);
+      this.nextSixteenth++;
+    }
+  }
+
   tick(dt) {
     const before = this.now;
     this.now += dt;
+    this.playMusic();
     const crossed = t => before < t && this.now >= t;
     const { notes, segments, end } = this.line;
     const isRest = this.step.type === 'rest';
@@ -176,9 +223,24 @@ export class Player {
     for (const seg of segments) {
       if ([seg.end - 3, seg.end - 2, seg.end - 1].some(crossed)) sounds.count();
       if (seg.start > 0 && crossed(seg.start)) sounds.go();
-      if (seg.end < end && crossed(seg.end)) sounds.done();
+      if (seg.end < end && crossed(seg.end)) {
+        sounds.done();
+        say(segments[segments.indexOf(seg) + 1].before, true);
+      }
+      if (seg.end - seg.start >= 30 && !isRest) {
+        if (crossed((seg.start + seg.end) / 2)) say('Halfway.');
+        if (crossed(seg.end - 10)) say('Ten seconds. Stay in it.');
+      }
     }
-    for (const n of notes) if (crossed(n.t) && !n.big) sounds.beat();
+    for (const n of notes) {
+      if (!crossed(n.t)) continue;
+      if (!n.big) sounds.beat();
+      this.burst(n);
+    }
+    if (notes.length > 6 && !segments.length) {
+      const third = notes[notes.length - 3];
+      if (crossed(third.t - 0.5)) say('Last three.');
+    }
     this.hits = notes.filter(n => n.t + n.len <= this.now).length;
 
     // Timed steps end by themselves; rep moves wait for the DONE tap.
@@ -230,6 +292,15 @@ export class Player {
 
   /* ---------- Falling blocks ---------- */
 
+  /* Sparks fly off the hit line; more of them on a bigger combo. */
+  burst(n) {
+    const count = 5 + tier(this.session.combo) * 4;
+    const x = n.big ? this.w / 2 : (n.lane + 0.5) * this.w / 3;
+    for (let i = 0; i < count; i++) {
+      this.sparks.push({ x, y: this.h - 34, vx: (Math.random() - 0.5) * 220, vy: -60 - Math.random() * 200, born: this.now, white: i % 3 === 0 });
+    }
+  }
+
   draw() {
     const { g, w, h, now } = this;
     const hitY = h - 34, speed = (hitY + 20) / FALL_SECONDS, laneW = w / 3;
@@ -268,6 +339,14 @@ export class Player {
     g.shadowBlur = 6 + glow * 22;
     g.fillRect(0, hitY, w, 4 + glow * 3);
     g.shadowBlur = 0;
+    this.sparks = this.sparks.filter(s => now - s.born < 0.6);
+    for (const s of this.sparks) {
+      const t = now - s.born;
+      g.globalAlpha = 1 - t / 0.6;
+      g.fillStyle = s.white ? WHITE : LIME;
+      g.fillRect(s.x + s.vx * t - 2, s.y + s.vy * t + 260 * t * t - 2, 4, 4);
+    }
+    g.globalAlpha = 1;
     if (glow > 0) {
       g.fillStyle = `rgba(212,255,58,${glow * 0.28})`;
       g.fillRect(0, hitY + 6, w, h - hitY - 6);
@@ -279,6 +358,7 @@ export class Player {
   tapDone() {
     if (this.flash !== null || this.paused || this.els.Done.disabled) return;
     const { segments, end } = this.line;
+    if (!segments.length && this.now < end - 0.3) this.session.early++;
     const seg = segments.find(s => this.now < s.end);
     if (seg && seg.end < end) {          // ended one hold early, more to come
       this.now = seg.end;
@@ -289,23 +369,46 @@ export class Player {
   }
 
   complete() {
+    const hpBefore = this.boss && this.bossHp();
     const xp = completeMove(this.session);
     const { combo } = this.session;
+    const reached = TIERS.find(([from]) => from === combo);
     sounds.done();
     this.els.Mascot.innerHTML = mascot('party');
     this.els.Combo.innerHTML = `<b>${combo}</b> combo`;
     this.els.Combo.classList.toggle('on', combo > 1);
-    this.showFlash(combo > 1 ? `x${combo}` : 'Yes!', `+${xp} XP`);
+    if (this.boss) this.hitBoss(hpBefore);
+    if (reached) say(`${combo} in a row. ${reached[1]}.`, true);
+    this.root.className = `tier-${tier(combo)} hit`;
+    this.showFlash(reached ? reached[1] : PRAISE[this.session.done % PRAISE.length], `${combo > 1 ? `x${combo} · ` : ''}+${xp} XP`);
+  }
+
+  hitBoss(before) {
+    const hp = this.bossHp();
+    const row = $('#pBoss', this.root);
+    $('.hp i', row).style.width = `${hp / this.boss.max * 100}%`;
+    $('b', row).textContent = hp;
+    if (hp < before) row.classList.add('struck');
+    if (before > 0 && hp === 0) {
+      sounds.hit();
+      say(`${this.boss.name} is down!`, true);
+      $('.boss', row).outerHTML = bossArt(this.boss.id, true);
+    }
   }
 
   skip() {
     if (this.flash !== null || this.paused) return;
-    if (this.step.type === 'rest') return this.advance();
+    if (this.step.type === 'rest') {
+      this.session.cutRest++;
+      return this.advance();
+    }
+    hush();
     skipMove(this.session);
     sounds.skip();
     this.els.Mascot.innerHTML = mascot('sad');
     this.els.Combo.innerHTML = '<b>0</b> combo';
     this.els.Combo.classList.remove('on');
+    this.root.className = 'tier-0';
     this.showFlash('Skip', 'Combo lost');
   }
 
@@ -314,7 +417,7 @@ export class Player {
     this.line = { ...this.line, notes: [] };
     this.root.querySelectorAll('.p-foot button').forEach(b => { b.disabled = true; });
     this.els.Count.textContent = big;
-    this.els.Count.className = 'count pop';
+    this.els.Count.className = `count pop ${big.length > 6 ? 'long' : ''}`;
     this.els.Note.textContent = small;
   }
 
@@ -332,6 +435,8 @@ export class Player {
     if (this.flash !== null) this.advance();
     if (this.over) return;
     this.paused = true;
+    this.session.pauses++;
+    hush();
     const worth = classify(this.session);
     $('#pQuitNote', this.root).textContent = worth
       ? `Stopping now saves today as ${worth}.`
@@ -360,6 +465,7 @@ export class Player {
 
   close() {
     this.over = true;
+    hush();
     this.root.hidden = true;
     this.root.innerHTML = '';
     if (this.lock) this.lock.release().catch(() => {});

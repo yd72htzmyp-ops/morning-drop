@@ -2,11 +2,12 @@
    localStorage is shared with other apps on the same github.io address,
    so every key here starts with "morningdrop". */
 import { DEFAULT_ROUTINE, MAX_LEVEL, DAYS_PER_LEVEL, BADGES, PHOTO_POSES } from './config.js';
+import { QUESTS, GEAR } from './game.js';
 import { today, isDay, isSunday, weekStart } from './dates.js';
 
 const KEY = 'morningdrop.v1';
 const APP = 'morning-drop';
-const VERSION = 1;
+const VERSION = 2;   // 2 added quests, bosses, gear, the why, voice and music
 
 const copy = x => JSON.parse(JSON.stringify(x));
 const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -26,7 +27,11 @@ export function freshState() {
     badges: {},          // badge id -> day earned
     weights: [],         // {date, kg}, oldest first
     photos: { last: null, done: [] },
-    settings: { sound: true, unit: 'lb' },
+    settings: { sound: true, voice: true, music: true, unit: 'lb' },
+    why: '',             // the user's own reason, shown when they are about to quit
+    gearOff: [],         // unlocked gear Zest is not wearing
+    dodged: null,        // last day "Not now" was tapped
+    reportSeen: null,    // Monday of the last weekly report shown
     routine: copy(DEFAULT_ROUTINE),
     session: null        // unfinished workout, so closing the app loses nothing
   };
@@ -69,7 +74,9 @@ export function normalise(raw) {
     if (!isDay(key) || !isObj(d) || !['FULL', 'MINIMUM', 'SICK'].includes(d.status)) continue;
     s.days[key] = {
       status: d.status, xp: int(d.xp, 0, 1e5, 0), seconds: int(d.seconds, 0, 86400, 0),
-      level: int(d.level, 1, MAX_LEVEL, 1), combo: int(d.combo, 0, 1000, 0), clean: !!d.clean, comeback: !!d.comeback
+      level: int(d.level, 1, MAX_LEVEL, 1), combo: int(d.combo, 0, 1000, 0), clean: !!d.clean, comeback: !!d.comeback,
+      base: int(d.base ?? d.xp, 0, 1e5, 0), mult: num(d.mult, 1, 2, 1), damage: int(d.damage, 0, 100, 0), boss: !!d.boss,
+      quests: QUESTS.map(q => q.id).filter(id => Array.isArray(d.quests) && d.quests.includes(id)), effort: int(d.effort, 0, 3, 0)
     };
   }
   for (const [week, day] of Object.entries(isObj(raw.restSwaps) ? raw.restSwaps : {})) {
@@ -90,15 +97,21 @@ export function normalise(raw) {
     if (Array.isArray(raw.photos.done)) s.photos.done = PHOTO_POSES.filter(p => raw.photos.done.includes(p));
   }
   if (isObj(raw.settings)) {
-    s.settings.sound = raw.settings.sound !== false;
+    for (const key of ['sound', 'voice', 'music']) s.settings[key] = raw.settings[key] !== false;
     s.settings.unit = raw.settings.unit === 'kg' ? 'kg' : 'lb';
   }
   if (isObj(raw.routine)) {
     for (const part of Object.keys(DEFAULT_ROUTINE)) {
       const moves = Array.isArray(raw.routine[part]) ? raw.routine[part].filter(isObj).map(cleanMove) : [];
+      // Version 1 tempos of 1.4 sec are nudged onto the beat of the music.
+      if (raw.version === 1) for (const m of moves) if (m.beat === 1.4) m.beat = 1.5;
       if (moves.length) s.routine[part] = moves;
     }
   }
+  s.why = String(raw.why || '').trim().slice(0, 120);
+  if (Array.isArray(raw.gearOff)) s.gearOff = GEAR.map(g => g.id).filter(id => raw.gearOff.includes(id));
+  if (isDay(raw.dodged)) s.dodged = raw.dodged;
+  if (isDay(raw.reportSeen)) s.reportSeen = raw.reportSeen;
   s.session = cleanSession(raw.session);
   return s;
 }
@@ -115,7 +128,8 @@ function cleanSession(x) {
   return {
     date: x.date, mode: x.mode, level: int(x.level, 1, MAX_LEVEL, 1), steps, index: int(x.index, 0, steps.length - 1, 0),
     done: int(x.done, 0, 999, 0), skipped: int(x.skipped, 0, 999, 0), circuitDone: int(x.circuitDone, 0, 999, 0),
-    combo: int(x.combo, 0, 999, 0), maxCombo: int(x.maxCombo, 0, 999, 0), moveXp: int(x.moveXp, 0, 1e5, 0), activeMs: num(x.activeMs, 0, 864e5, 0)
+    combo: int(x.combo, 0, 999, 0), maxCombo: int(x.maxCombo, 0, 999, 0), moveXp: int(x.moveXp, 0, 1e5, 0), activeMs: num(x.activeMs, 0, 864e5, 0),
+    pauses: int(x.pauses, 0, 999, 0), early: int(x.early, 0, 999, 0), cutRest: int(x.cutRest, 0, 999, 0)
   };
 }
 
@@ -141,29 +155,29 @@ export function save(state) {
   }
 }
 
-/* iOS home-screen apps handle the share sheet ("Save to Files") better than downloads. */
-export async function exportFile(state) {
-  const name = `morning-drop-${today()}.json`;
-  const text = JSON.stringify({ ...state, session: null }, null, 2);
-  const file = new File([text], name, { type: 'application/json' });
-  const touch = navigator.maxTouchPoints > 0;
-  if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
+/* Hand a file to the user. iOS home-screen apps handle the share sheet ("Save to Files",
+   Messages...) better than downloads. Returns false when they closed it. */
+export async function giveFile(file, text) {
+  const data = text ? { files: [file], text } : { files: [file] };
+  if (navigator.maxTouchPoints > 0 && navigator.canShare && navigator.canShare(data)) {
     try {
-      await navigator.share({ files: [file] });
+      await navigator.share(data);
       return true;
     } catch (err) {
-      if (err.name === 'AbortError') return false; // the user closed the share sheet
+      if (err.name === 'AbortError') return false;
     }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file);
-  a.download = name;
+  a.download = file.name;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   return true;
 }
+export const exportFile = state => giveFile(new File([JSON.stringify({ ...state, session: null }, null, 2)],
+  `morning-drop-${today()}.json`, { type: 'application/json' }));
 
 export const parseBackup = text => {
   let raw;

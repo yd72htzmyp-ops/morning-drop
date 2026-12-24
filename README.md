@@ -7,11 +7,14 @@ no build step, no backend, all data in `localStorage` on the phone.
 | --- | --- |
 | `js/config.js` | Default routine, levels, XP, ranks, badges. Start here to change numbers |
 | `js/logic.js` | The rules: day statuses, streak, levels, XP. No screen code |
+| `js/game.js` | Motivation layer: weekly boss, quests, streak bonus, gear, weekly report |
 | `js/player.js` | Guided workout: one clock drives timer, falling blocks and beeps |
 | `js/app.js` | Screens, prompts, buttons |
 | `js/editor.js` | Routine editor |
 | `js/store.js` | Load, check, save, export, import |
-| `js/mascot.js`, `js/audio.js`, `js/ui.js`, `js/dates.js` | Mascot, sounds, sheets and hold buttons, calendar helpers |
+| `js/mascot.js`, `js/audio.js`, `js/ui.js`, `js/dates.js` | Mascot and bosses, beeps, music and voice, sheets and hold buttons, calendar helpers |
+| `js/share.js` | Draws the "send proof" picture |
+| `alarms/` | One repeating calendar file per quarter hour |
 | `sw.js` | Offline copy |
 
 **After changing any file, bump `VERSION` in `sw.js`**, or phones keep showing the old version.

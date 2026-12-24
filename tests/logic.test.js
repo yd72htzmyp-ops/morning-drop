@@ -178,7 +178,8 @@ test('backup round trip, and bad files are refused or cleaned', () => {
   const s = fresh();
   play(s, 'full', day(0)); L.swapRest(s, day(2), day(1)); L.addWeight(s, 80, day(0));
   const loaded = normalise(JSON.parse(JSON.stringify(s)));
-  for (const key of ['days', 'restSwaps', 'weights', 'badges', 'level', 'levelDays', 'startDate']) assert.deepEqual(loaded[key], s[key], key);
+  for (const [key, d] of Object.entries(s.days)) assert.deepEqual({ ...loaded.days[key], ...d }, loaded.days[key]);
+  for (const key of ['restSwaps', 'weights', 'badges', 'level', 'levelDays', 'startDate']) assert.deepEqual(loaded[key], s[key], key);
   assert.deepEqual(normalise(loaded), loaded);   // moves get their defaults filled in once, then stay put
   assert.throws(() => normalise({ hello: 1 }));
   assert.throws(() => normalise({ ...s, version: 99 }));

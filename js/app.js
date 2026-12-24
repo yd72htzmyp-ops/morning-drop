@@ -3,8 +3,10 @@ import { LEVELS, MAX_LEVEL, DAYS_PER_LEVEL, BADGES, PHOTO_POSES } from './config
 import * as D from './dates.js';
 import * as store from './store.js';
 import * as L from './logic.js';
-import { mascot } from './mascot.js';
-import { sounds, unlock, setEnabled } from './audio.js';
+import * as G from './game.js';
+import { mascot, bossArt, wear } from './mascot.js';
+import { sounds, unlock, configure, say } from './audio.js';
+import { proofCard } from './share.js';
 import { Player } from './player.js';
 import { openEditor } from './editor.js';
 import { $, esc, toast, openOverlay, closeOverlay, closeAll, confirmSheet, confetti } from './ui.js';
@@ -15,6 +17,7 @@ let tab = 'home';
 let month = D.monthOf(today);   // month shown in the calendar
 let player = null;
 let hiddenAt = 0;
+let proof = null;               // picture for "Send proof", drawn ahead because iOS only shares straight from a tap
 
 const firstLaunch = !localStorage.getItem('morningdrop.v1');
 const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -44,14 +47,50 @@ function homeScreen() {
       <div>
         <p class="label">Rank ${rank.level} / ${rank.name}</p>
         <h1 id="hype">${esc(L.hypeLine(state, today))}</h1>
-        <p class="streak"><b id="streak">${current}</b> day streak <span>${rank.xp.toLocaleString('en-US')} XP</span></p>
+        <p class="streak"><b id="streak">${current}</b> day streak ${G.multiplier(state, today) > 1 ? `<b class="mult">x${G.multiplier(state, today).toFixed(1)}</b> XP` : ''}</p>
       </div>
       ${mascot(mood())}
     </header>
+    ${nextUp(rank)}
     ${todayCard()}
     ${calendarCard()}
+    ${bossCard()}
+    ${questCard()}
     ${nudges()}
     ${levelCard()}`;
+}
+
+/* The nearest thing worth getting up for, always in sight. */
+function nextUp(rank) {
+  const gear = G.nextGear(state);
+  const { current } = L.streakInfo(state, today);
+  const milestone = G.nextMilestone(current);
+  const xp = gear ? G.xpForRank(gear.rank) - rank.xp : rank.toNext;
+  return `<div class="next-up">
+    <span><b>${xp.toLocaleString('en-US')} XP</b> to ${gear ? gear.name.toLowerCase() : `rank ${rank.level + 1}`}</span>
+    ${milestone ? `<span><b>${plural(milestone.left, 'day')}</b> to a ${milestone.target}-day streak</span>` : ''}</div>`;
+}
+
+const hpBar = boss => `<div class="hp"><i style="width:${boss.max ? boss.hp / boss.max * 100 : 0}%"></i></div>`;
+
+function bossCard() {
+  const boss = G.bossInfo(state, today);
+  if (!boss.max) return '<section class="card"><p class="label">Weekly boss</p><p>The first one shows up on Monday.</p></section>';
+  const sessions = Math.ceil(boss.hp / 100);
+  return `<section class="card boss-card">
+    <p class="label">Weekly boss</p>
+    <div class="row">${bossArt(boss.id, boss.down)}<div class="grow"><h2>${boss.name}</h2>
+      <p class="dim">${boss.down ? `Beaten. +${G.BOSS_XP} XP. A new one arrives Monday.` : `“${boss.taunt}”`}</p></div></div>
+    ${hpBar(boss)}
+    <p>${boss.down ? 'Down.' : `<b>${boss.hp} HP left.</b> ${plural(sessions, 'full session')} by Sunday night finishes it.`}</p>
+  </section>`;
+}
+
+function questCard() {
+  const done = state.days[today]?.quests || [];
+  return `<section class="card"><div class="row between"><p class="label">Today's quests</p><span class="dim">+${G.QUEST_XP} XP each, full session</span></div>
+    ${G.questsFor(today).map(q => `<div class="quest ${done.includes(q.id) ? 'done' : ''}"><i>${done.includes(q.id) ? '✓' : ''}</i><span><b>${q.name}</b> ${q.how}</span></div>`).join('')}
+    <p class="dim">All three: +${G.ALL_QUESTS_XP} more.</p></section>`;
 }
 
 /* What a missed day costs, said straight. Empty when nothing is at stake. */
@@ -178,6 +217,8 @@ function nudges() {
     html += `<section class="card nudge"><h3>Put it on your home screen</h3>
       <p>In Safari tap Share, then Add to Home Screen. Do it before you start: the icon keeps its own separate history.</p></section>`;
   }
+  if (!state.why) html += '<section class="card nudge"><h3>Why are you doing this?</h3><p>Write it once. Zest brings it up when you want to quit.</p><button class="btn ghost" data-do="why">Write my why</button></section>';
+  if (G.tooHard(state)) html += `<section class="card nudge"><h3>Level ${state.level} is winning</h3><p>You called it brutal twice in your last three sessions. Stepping back a level is a plan, not a defeat.</p></section>`;
   if (!L.weighInThisWeek(state, today)) {
     html += '<section class="card nudge"><h3>Weekly weigh-in</h3><p>Once a week, same scale, before breakfast.</p><button class="btn ghost" data-do="go-weight">Enter weight</button></section>';
   }
@@ -191,11 +232,13 @@ function nudges() {
 function levelCard() {
   const left = L.daysToNextLevel(state);
   const nextLevel = LEVELS[state.level];
+  const eta = G.levelForecast(state, today);
   return `<section class="card level">
     <p class="label">Workout level</p>
     <div class="row between"><h2>Level ${state.level}</h2><span class="dim">${left === null ? 'Top level' : `${plural(left, 'training day')} to level ${state.level + 1}`}</span></div>
     <div class="pips">${Array.from({ length: DAYS_PER_LEVEL }, (_, i) => `<i class="${i < state.levelDays || left === null ? 'on' : ''}"></i>`).join('')}</div>
     <p>${esc(LEVELS[state.level - 1].summary)}.${nextLevel ? ` <span class="dim">Next: ${esc(nextLevel.summary)}.</span>` : ''}</p>
+    ${eta ? `<p>At your pace you get there <b class="lime">${D.format(eta, { weekday: 'short', month: 'short', day: 'numeric' })}</b>.</p>` : ''}
     ${state.level > 1 ? '<button class="btn ghost" data-do="step-back">Too hard, step back a level</button>' : ''}
   </section>`;
 }
@@ -217,8 +260,29 @@ function statsScreen() {
       ${tile(state.level, 'Current level')}
       ${tile(left === null ? 'Max' : left, left === null ? 'Level reached' : `Days to level ${state.level + 1}`)}
     </div>
+    ${xpCard()}
+    ${recordsCard()}
     ${weightCard()}
     ${photoCard()}`;
+}
+
+/* XP per week for the last eight weeks; this week is the lime one. */
+function xpCard() {
+  const weeks = Array.from({ length: 8 }, (_, i) => G.weekSummary(state, D.addDays(D.weekStart(today), (i - 7) * 7), today));
+  const top = Math.max(1, ...weeks.map(w => w.xp));
+  const report = G.weeklyReport(state, today);
+  return `<section class="card"><h2>XP by week</h2>
+    <div class="bars">${weeks.map((w, i) => `<div><b>${w.xp ? (w.xp >= 1000 ? `${(w.xp / 1000).toFixed(1)}k` : w.xp) : ''}</b><i class="${i === 7 ? 'now' : ''}" style="height:${w.xp / top * 100}px"></i><span>${i === 7 ? 'Now' : D.format(w.monday, { month: 'numeric', day: 'numeric' })}</span></div>`).join('')}</div>
+    ${report ? '<button class="btn ghost" data-do="report">Last week\'s report</button>' : ''}</section>`;
+}
+
+function recordsCard() {
+  const r = G.records(state);
+  const row = (name, value, date) => `<div class="record"><span>${name}</span><b>${value}</b><small>${date ? D.shortDate(date) : ''}</small></div>`;
+  return `<section class="card"><h2>Records</h2>
+    ${row('Biggest day', r.xp.value ? `${r.xp.value} XP` : '–', r.xp.date)}
+    ${row('Best combo', r.combo.value ? `x${r.combo.value}` : '–', r.combo.date)}
+    ${row('Bosses beaten', r.bosses)}</section>`;
 }
 
 function weightCard() {
@@ -268,19 +332,34 @@ function photoCard() {
   </section>`;
 }
 
+/* Zest's locker: tap unlocked gear to put it on or take it off. */
+function gearCard() {
+  const worn = G.wornGear(state), unlocked = G.unlockedGear(state);
+  return `<section class="card locker"><div>${mascot('happy')}</div>
+    <div class="chips">${G.GEAR.map(g => (unlocked.includes(g)
+    ? `<button class="chip ${worn.includes(g.id) ? 'on' : ''}" data-gear="${g.id}" aria-pressed="${worn.includes(g.id)}">${g.name}</button>`
+    : `<span class="chip locked">${g.name} <small>rank ${g.rank}</small></span>`)).join('')}</div></section>`;
+}
+
 function badgesScreen() {
   const won = Object.keys(state.badges).length;
-  return `<header class="page"><p class="label">03 / ${won} of ${BADGES.length}</p><h1>Badges</h1></header>
+  return `<header class="page"><p class="label">03 / ${won} of ${BADGES.length}</p><h1>Rewards</h1></header>
+    ${gearCard()}
     <div class="badges">${BADGES.map(b => `<div class="badge ${state.badges[b.id] ? 'won' : ''}">
       <i>${b.icon}</i><b>${b.name}</b><span>${state.badges[b.id] ? D.shortDate(state.badges[b.id]) : b.how}</span></div>`).join('')}</div>`;
 }
 
 function settingsScreen() {
-  const { sound, unit } = state.settings;
+  const { sound, voice, music, unit } = state.settings;
+  const on = value => (value ? 'on' : 'off');
   const row = (action, name, note) => `<button class="list-row" data-do="${action}"><span class="grow"><b>${name}</b><small>${note}</small></span><span aria-hidden="true">›</span></button>`;
   return `<header class="page"><p class="label">04 / Setup</p><h1>Settings</h1></header>
     <div class="list">
-      ${row('sound', `Sound: ${sound ? 'on' : 'off'}`, 'Beats and countdown beeps. Turn silent mode off to hear them')}
+      ${row('voice', `Voice coach: ${on(voice)}`, 'Calls every move, so the phone can stay on the floor')}
+      ${row('music', `Music: ${on(music)}`, 'Builds as your combo grows. Turn it off to play your own')}
+      ${row('sound', `Beeps: ${on(sound)}`, 'Beats and countdown. Turn silent mode off to hear any of this')}
+      ${row('alarm', 'Morning alarm', 'A daily calendar alert, so your phone nags you too')}
+      ${row('why', 'My why', state.why ? esc(state.why) : 'Not written yet')}
       ${row('unit', `Weight in ${unit}`, `Tap for ${unit === 'lb' ? 'kg' : 'lb'}`)}
       ${row('editor', 'Edit routine', 'Moves, reps, seconds, tempo, cues')}
       ${row('rules', 'The rules', 'Streaks, levels, XP')}
@@ -301,6 +380,9 @@ function rulesHtml() {
     <li><b>Full</b> means at least 80% of the moves. Less than that, but one abs round, is a minimum.</li>
     <li><b>Minimum</b> is one abs round or a 60-second plank. Half the move XP.</li>
     <li><b>Level up</b> after ${DAYS_PER_LEVEL} days you trained, full or minimum.</li>
+    <li><b>Streak bonus.</b> Every full week of streak adds 10% XP, up to double. Break it and it is gone.</li>
+    <li><b>Weekly boss.</b> A full session deals 100 damage, one abs round 40, a plank 25. Beat it by Sunday for ${G.BOSS_XP} XP. Sick days shrink it.</li>
+    <li><b>Quests.</b> Three a day. They only pay on a full session.</li>
     <li><b>Rest</b> is Sunday, or another day that week if you move it before it is used.</li>
     <li><b>No cheating.</b> Past days cannot be marked done. Yesterday can be marked sick until midnight tonight.</li></ul>`;
 }
@@ -310,6 +392,7 @@ function rulesHtml() {
 const SCREENS = { home: homeScreen, stats: statsScreen, badges: badgesScreen, settings: settingsScreen };
 
 function render() {
+  wear(G.wornGear(state));
   $('#screen').innerHTML = SCREENS[tab]();
   $('#topBar').style.width = `${L.rankInfo(L.totalXp(state)).progress * 100}%`;
   document.querySelectorAll('.tabs button').forEach(b => {
@@ -328,12 +411,19 @@ function promptToday() {
   if (player || $('#overlays').childElementCount || L.statusOf(state, today, today) !== 'TODAY') return;
   const missed = missedText();
   const { current } = L.streakInfo(state, today);
+  const boss = G.bossInfo(state, today);
+  const mult = G.multiplier(state, today);
   const minutes = Math.round(L.sessionSeconds(L.buildSession(state, 'full', today)) / 60);
   openOverlay(`
     <p class="label">${D.format(today, { weekday: 'long', month: 'short', day: 'numeric' })}</p>
-    ${mascot(missed ? 'sad' : 'focus')}
+    <div class="versus">${mascot(missed ? 'sad' : 'focus')}${boss.max && !boss.down ? bossArt(boss.id) : ''}</div>
     <h1>Today's<br>not done</h1>
     <p class="${missed ? 'warn' : ''}">${missed || (current ? `${plural(current, 'day')} on the line. Go get number ${current + 1}.` : 'The floor is right there.')}</p>
+    <div class="stakes">
+      ${mult > 1 ? `<span>x${mult.toFixed(1)} XP at stake</span>` : ''}
+      ${boss.max && !boss.down ? `<span>${boss.name}: ${boss.hp} HP</span>` : ''}
+      ${G.questsFor(today).map(q => `<span>${q.name}: ${q.how}</span>`).join('')}
+    </div>
     <button class="btn primary huge" data-do="${state.session ? 'resume' : 'start'}">${state.session ? 'Pick up where I left' : 'Start'} <small>${state.session ? '' : `about ${minutes} min`}</small></button>
     <button class="btn ghost" data-do="minimum">Rough morning? Do the minimum</button>
     <button class="link" data-do="dodge">Not now</button>`, { full: true, name: 'notdone' });
@@ -341,14 +431,70 @@ function promptToday() {
 
 /* Leaving the card is possible, but only after owning it. */
 function dodge() {
+  state.dodged = today;
+  persist();
   const { current } = L.streakInfo(state, today);
   $('[data-name=notdone] .panel').innerHTML = `
     ${mascot('sad')}
-    <h1>Later is how it doesn't happen</h1>
+    <h1>${state.why ? 'You wrote this' : "Later is how it doesn't happen"}</h1>
+    ${state.why ? `<p class="why">“${esc(state.why)}”</p>` : ''}
     <p>${current ? `Your ${current}-day streak is waiting on you.` : 'Day one keeps moving until you do it.'} A 60-second plank counts.</p>
     <button class="btn primary huge" data-do="plank">Fine. 60-sec plank</button>
     <button class="btn ghost" data-do="start">Do the full thing</button>
     <button class="link" data-do="promise">I'm choosing to put it off. I will do it today</button>`;
+}
+
+/* ================= Why, alarm, weekly report ================= */
+
+function askWhy(then) {
+  const el = openOverlay(`<h1>Why are you doing this?</h1>
+    <p>One honest line. You will see it on the mornings you want to quit.</p>
+    <form><input name="why" maxlength="120" autocomplete="off" aria-label="My why" placeholder="So I like what I see by summer" value="${esc(state.why)}">
+    <button class="btn primary huge">That's my why</button></form>
+    <button class="link" data-later>${state.why ? 'Keep it as it is' : 'Later'}</button>`, { full: true, name: 'why' });
+  const finish = () => { closeOverlay(el); render(); if (then) setTimeout(then, 240); };
+  $('form', el).onsubmit = e => {
+    e.preventDefault();
+    state.why = e.target.why.value.trim();
+    persist();
+    finish();
+  };
+  $('[data-later]', el).onclick = finish;
+}
+
+/* Each time is a small calendar file; opening it lets iOS add a repeating alert. */
+function chooseAlarm() {
+  const times = [];
+  for (let m = 270; m <= 600; m += 15) times.push([Math.floor(m / 60), m % 60]);
+  const pad = n => String(n).padStart(2, '0');
+  const el = openOverlay(`<h2>Morning alarm</h2><p>Pick a time, then tap Add in the calendar that opens. It repeats Monday to Saturday.</p>
+    <select aria-label="Time">${times.map(([h, m]) => `<option value="${pad(h)}${pad(m)}" ${h === 6 && m === 30 ? 'selected' : ''}>${h}:${pad(m)} AM</option>`).join('')}</select>
+    <a class="btn primary" target="_blank" rel="noopener" href="alarms/0630.ics">Add to my calendar</a>
+    <p class="dim">Changing the time later? Delete the old event in Calendar first.</p>
+    <button class="btn ghost" data-do="close">Back</button>`, { dismiss: true, name: 'alarm' });
+  $('select', el).onchange = e => { $('a', el).href = `alarms/${e.target.value}.ics`; };
+}
+
+function showReport(then) {
+  const r = G.weeklyReport(state, today);
+  const change = (now, before) => (before.percent === null ? '' : now === 0 ? 'same as before' : `${now > 0 ? '+' : '−'}${Math.abs(now)} vs the week before`);
+  const tile = (value, name, note = '') => `<div class="tile"><b>${value}</b><span>${name}</span><small>${note}</small></div>`;
+  state.reportSeen = D.weekStart(today);
+  persist();
+  const el = openOverlay(`<p class="label">Week of ${D.shortDate(r.monday)}</p>
+    <h1>Your report card</h1><div class="grade">${r.grade}</div><p class="warn">${r.verdict}</p>
+    <div class="tiles">${tile(`${r.trained}/${r.trained + r.missed}`, 'Days trained', change(r.trained - r.before.trained, r.before))}
+      ${tile(r.xp.toLocaleString('en-US'), 'XP', change(r.xp - r.before.xp, r.before))}</div>
+    <div class="row report-boss">${bossArt(r.boss.id, r.boss.down)}<p>${r.boss.down ? `${r.boss.name} went down.` : `${r.boss.name} got away with ${r.boss.hp} HP.`}</p></div>
+    <button class="btn primary huge" data-next>${then ? 'New week. Go' : 'Close'}</button>`, { full: true, name: 'report' });
+  $('[data-next]', el).onclick = () => { closeOverlay(el); if (then) setTimeout(then, 240); };
+}
+
+/* What the app opens with: last week's report once, then today's card. */
+function greet() {
+  if (player || $('#overlays').childElementCount) return;
+  if (state.reportSeen !== D.weekStart(today) && G.weeklyReport(state, today)) showReport(promptToday);
+  else promptToday();
 }
 
 function chooseMinimum() {
@@ -373,8 +519,11 @@ function startWorkout(mode, session = null) {
   if (player) return;
   closeAll();
   state.session = session || L.buildSession(state, mode, today);
+  const boss = G.bossInfo(state, today);
   player = new Player({
     session: state.session,
+    boss: boss.max && !boss.down ? { ...boss, already: state.days[today]?.damage || 0 } : null,
+    why: state.why,
     root: $('#player'),
     onSave: persist,
     onLeave: () => { player = null; persist(); render(); toast('Saved. Pick it up again before midnight.'); },
@@ -390,7 +539,8 @@ function start(mode) {
 }
 
 function finishWorkout(session) {
-  const result = L.recordSession(state, session, today);
+  const now = new Date();
+  const result = G.finishSession(state, session, today, now.getHours() * 60 + now.getMinutes());
   if (!result) {
     // Reached the end by skipping: say so, count nothing.
     state.session = null;
@@ -410,14 +560,37 @@ function finishWorkout(session) {
     ${mascot('party')}
     <h1>${result.status === 'FULL' ? 'Morning destroyed' : 'You showed up'}</h1>
     <div class="xp">+<b id="xpCount">${result.xp}</b> XP</div>
-    <p class="dim">${result.lines.map(([name, n]) => `${name} ${n}`).join(' · ')}</p>
+    <div class="receipt">${result.lines.map(([name, n]) => `<div><span>${name}</span><b>+${n}</b></div>`).join('')}</div>
     <div class="tiles three">${tile(`x${result.combo}`, 'Best combo')}${tile(time, 'Time')}${tile(result.streak, 'Streak')}</div>
+    ${result.milestone ? `<div class="won-badge"><i>${result.milestone}</i><span><b>${result.milestone}-day streak</b>Most people never get here</span></div>` : ''}
+    ${result.boss.max ? `<div class="won-badge boss-row">${bossArt(result.boss.id, result.boss.down)}<span class="grow"><b>${result.bossDown ? `${result.boss.name} is down!` : result.boss.name}</b>${result.boss.down ? 'Beaten this week' : `${result.damage} damage today. ${result.boss.hp} HP left`}${hpBar(result.boss)}</span></div>` : ''}
+    ${result.gear.map(g => `<div class="won-badge gear">${mascot('happy', [g.id])}<span><b>New gear: ${g.name}</b>Zest is wearing it now</span></div>`).join('')}
+    ${result.rankUp ? `<div class="won-badge"><i>${result.rankUp.level}</i><span><b>Rank ${result.rankUp.level}: ${result.rankUp.name}</b>Rank up</span></div>` : ''}
     ${result.badges.map(b => `<div class="won-badge"><i>${b.icon}</i><span><b>${b.name}</b>${b.how}</span></div>`).join('')}
+    <div class="effort"><p>How hard was it?</p><div class="chips">${['Easy', 'Just right', 'Brutal'].map((name, i) => `<button class="chip" data-effort="${i + 1}">${name}</button>`).join('')}</div></div>
+    <p class="hook">${tomorrowLine(result.streak)}</p>
+    <button class="btn ghost" data-do="proof">Send proof to a friend</button>
     <button class="btn primary huge" data-do="close">Done</button>
     ${state.level > 1 && !result.levelUp ? '<button class="link" data-do="step-back">Too hard, step back a level</button>' : ''}`, { full: true, name: 'end' });
   confetti(el);
   countUp($('#xpCount', el), result.xp);
+  say(result.bossDown ? `Session done. ${result.boss.name} is down. ${result.xp} X P.` : `Session done. ${result.xp} X P. Day ${result.streak}.`);
+  proof = null;
+  proofCard({
+    title: result.status === 'FULL' ? 'Morning destroyed' : 'Showed up', date: D.format(today, { weekday: 'long', month: 'long', day: 'numeric' }),
+    streak: result.streak, xp: result.xp, minutes: Math.max(1, Math.round(result.seconds / 60)), combo: result.combo, boss: result.boss.max ? result.boss : null
+  }).then(file => { proof = file; }).catch(() => {});
   if (result.levelUp) setTimeout(showLevelUp, 1600);
+}
+
+/* The last thing on the end screen is a reason to come back. */
+function tomorrowLine(streak) {
+  const next = G.nextMilestone(streak);
+  const boss = G.bossInfo(state, today);
+  if (next && next.left === 1) return `Tomorrow makes ${next.target} days. Do not blow it.`;
+  if (G.multiplierFor(streak + 1) > G.multiplierFor(streak)) return `Tomorrow your XP bonus goes up to x${G.multiplierFor(streak + 1).toFixed(1)}.`;
+  if (!boss.down && boss.hp && boss.hp <= 100) return `${boss.name} is one full session from going down.`;
+  return next ? `${plural(next.left, 'day')} to a ${next.target}-day streak.` : 'See you tomorrow.';
 }
 
 function countUp(el, to) {
@@ -445,7 +618,7 @@ function showLevelUp() {
 /* A workout left open on an earlier day: real work still counts for that day, the rest is dropped. */
 function settleOldSession() {
   if (!state.session || state.session.date === today) return;
-  L.recordSession(state, state.session, today);
+  G.finishSession(state, state.session, today, 24 * 60);
   state.session = null;
   persist();
 }
@@ -484,14 +657,30 @@ const ACTIONS = {
     yes: 'Step back', no: 'I can take it',
     onYes: () => { L.stepBack(state); state.session = null; persist(); render(); toast(`Level ${state.level}. Own it, then come back.`); }
   }),
-  sound: () => { state.settings.sound = !state.settings.sound; setEnabled(state.settings.sound); persist(); render(); sounds.done(); },
+  sound: () => { toggle('sound'); sounds.done(); },
+  voice: () => { toggle('voice'); say('Voice coach on. Get on the floor.'); },
+  music: () => toggle('music'),
+  why: () => askWhy(),
+  alarm: chooseAlarm,
+  report: () => showReport(),
+  proof: async () => {
+    if (!proof) return toast('Still drawing it. Try again in a second.');
+    if (await store.giveFile(proof, `Day ${L.streakInfo(state, today).current}. Done. Your turn.`)) toast('Proof is out there. No backing down now.');
+  },
   unit: () => { state.settings.unit = state.settings.unit === 'lb' ? 'kg' : 'lb'; persist(); render(); },
   editor: () => openEditor(state, () => { persist(); }),
   rules: () => openOverlay(`${rulesHtml()}<button class="btn primary" data-do="close">Got it</button>`, { dismiss: true }),
   export: async () => { if (await store.exportFile(state)) toast('Backup ready.'); },
   import: () => $('#importFile').click(),
-  welcome: () => { closeAll(); promptToday(); }
+  welcome: () => { closeAll(); askWhy(promptToday); }
 };
+
+function toggle(name) {
+  state.settings[name] = !state.settings[name];
+  configure(state.settings);
+  persist();
+  render();
+}
 
 async function importBackup(file) {
   try {
@@ -502,7 +691,7 @@ async function importBackup(file) {
       text: `It holds ${plural(t.sessions, 'session')}, level ${next.level}, started ${D.format(next.startDate, { month: 'short', day: 'numeric', year: 'numeric' })}. What is on this phone now (${plural(L.totals(state).sessions, 'session')}) is replaced.`,
       onYes: () => {
         state = next;
-        setEnabled(state.settings.sound);
+        configure(state.settings);
         month = D.monthOf(today);
         persist();
         go('home');
@@ -520,6 +709,16 @@ document.addEventListener('click', e => {
   if (!b) return;
   if (b.dataset.tab) go(b.dataset.tab);
   else if (b.dataset.day) showDay(b.dataset.day);
+  else if (b.dataset.gear) {
+    const { gear } = b.dataset;
+    state.gearOff = state.gearOff.includes(gear) ? state.gearOff.filter(g => g !== gear) : [...state.gearOff, gear];
+    persist();
+    render();
+  } else if (b.dataset.effort) {
+    state.days[today].effort = Number(b.dataset.effort);
+    persist();
+    b.parentElement.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b));
+  }
   else if (b.dataset.rest) {
     L.swapRest(state, b.dataset.rest, today);
     persist();
@@ -585,13 +784,13 @@ function wake(awayMs) {
     if (L.awardBadges(state, today).length) persist();
     render();
   }
-  if (newDay || awayMs > 15 * 60e3) promptToday();
+  if (newDay || awayMs > 15 * 60e3) greet();
 }
 // Catch midnight while the app stays open.
 setInterval(() => { if (!document.hidden && !player && D.today() !== today) wake(0); }, 30000);
 
 function boot() {
-  setEnabled(state.settings.sound);
+  configure(state.settings);
   settleOldSession();
   L.awardBadges(state, today);
   persist();
@@ -603,7 +802,7 @@ function boot() {
       <li><b>Rough morning?</b> A 60-second plank still counts.</li></ul>
       <button class="btn primary huge" data-do="welcome">I'm in</button>`, { full: true, name: 'welcome' });
   } else {
-    promptToday();
+    greet();
   }
 
   // Ask the browser not to clear our storage when space runs low.

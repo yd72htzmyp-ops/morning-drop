@@ -7,7 +7,7 @@
  *   kind     'reps' or 'time'
  *   reps     reps (per side if `sides`, of each if `variants`)
  *   total    true when `reps` is a left+right total, e.g. shoulder taps
- *   beat     seconds for the quick part of one rep
+ *   beat     seconds for the quick part of one rep (halves and wholes land on the 120 BPM music)
  *   slow     seconds of the slow part (drawn as a long note), 0 for none
  *   slowWord what that slow part is: LOWER or HOLD
  *   seconds  length of one hold; `min` is the earliest it may be ended by hand
@@ -35,11 +35,11 @@ export const DEFAULT_ROUTINE = {
     { id: 'legraise', name: 'Leg raises', kind: 'reps', reps: 10, beat: 1.5, slow: 3, slowWord: 'LOWER', cue: 'Stop lowering when your back starts to lift.' },
     { id: 'hollow', name: 'Hollow body hold', kind: 'time', seconds: 30, min: 20, hold: true, cue: 'Lower back down, shoulders and legs up.' },
     { id: 'sideplank', name: 'Side plank', kind: 'time', seconds: 45, sides: true, hold: true, cue: 'Hips high, elbow under the shoulder.' },
-    { id: 'taps', name: 'Plank shoulder taps', kind: 'reps', reps: 20, total: true, beat: 1.4, cue: 'Feet wide. Hips stay still.' }
+    { id: 'taps', name: 'Plank shoulder taps', kind: 'reps', reps: 20, total: true, beat: 1.5, cue: 'Feet wide. Hips stay still.' }
   ],
   finisher: [
     { id: 'climbers', name: 'Mountain climbers', kind: 'time', seconds: 30, cue: 'Fast knees, flat back.' },
-    { id: 'twists', name: 'Russian twists', kind: 'reps', reps: 20, total: true, beat: 1.4, cue: '{load} in both hands. Turn your chest, not just your arms.' },
+    { id: 'twists', name: 'Russian twists', kind: 'reps', reps: 20, total: true, beat: 1.5, cue: '{load} in both hands. Turn your chest, not just your arms.' },
     { id: 'plank2', name: 'Plank', kind: 'time', seconds: 60, hold: true, cue: 'Last big one. Do not let the hips drop.' },
     { id: 'vacuum', name: 'Stomach vacuum', kind: 'time', seconds: 20, min: 15, sets: 3, hold: true, cue: 'Breathe all the way out, pull the navel in.' },
     { id: 'knees', name: 'Knees to chest', kind: 'time', seconds: 30, hold: true, cue: 'Hug them in. You did it.' }
@@ -94,6 +94,9 @@ export const BADGES = [
   { id: 'month', icon: '★', name: 'Perfect month', how: 'A calendar month with nothing missed', test: f => f.perfectMonths >= 1 },
   { id: 'rough', icon: '5AM', name: 'Rough mornings', how: 'Show up for 5 minimum days', test: f => f.minimum >= 5 },
   { id: 'comeback', icon: '↺', name: 'Never miss twice', how: 'Train right after a missed day', test: f => f.comebacks >= 1 },
+  { id: 'boss1', icon: 'KO', name: 'Boss slayer', how: 'Beat a weekly boss', test: f => f.bosses >= 1 },
+  { id: 'boss6', icon: 'KO6', name: 'Cleared the board', how: 'Beat 6 weekly bosses', test: f => f.bosses >= 6 },
+  { id: 'quests', icon: '3/3', name: 'Quest hunter', how: 'All 3 quests on 10 days', test: f => f.questDays >= 10 },
   { id: 'lvl2', icon: 'L2', name: 'Level 2', how: 'Reach level 2', test: f => f.maxLevel >= 2 },
   { id: 'lvl3', icon: 'L3', name: 'Level 3', how: 'Reach level 3', test: f => f.maxLevel >= 3 },
   { id: 'lvl4', icon: 'L4', name: 'Level 4', how: 'Reach level 4', test: f => f.maxLevel >= 4 },

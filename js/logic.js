@@ -117,7 +117,8 @@ export function buildSession(state, mode, today) {
     }
     if (mode === 'full') state.routine.finisher.forEach(m => add('finisher', m));
   }
-  return { date: today, mode, level: state.level, steps, index: 0, done: 0, skipped: 0, circuitDone: 0, combo: 0, maxCombo: 0, moveXp: 0, activeMs: 0 };
+  return { date: today, mode, level: state.level, steps, index: 0, done: 0, skipped: 0, circuitDone: 0, combo: 0, maxCombo: 0, moveXp: 0, activeMs: 0,
+    pauses: 0, early: 0, cutRest: 0 };
 }
 
 export function targetText(m) {
@@ -182,10 +183,10 @@ export function recordSession(state, session, today) {
   const seconds = Math.round(session.activeMs / 1000);
 
   // A second session on one day can upgrade it but never counts as another day.
-  const old = firstToday ? { status: '', xp: 0, seconds: 0, combo: 0, clean: false } : before;
+  const old = firstToday ? { status: '', base: 0, xp: 0, seconds: 0, combo: 0, clean: false } : before;
   state.days[day] = {
     status: old.status === 'FULL' ? 'FULL' : status,
-    xp: Math.max(old.xp, xp), seconds: old.seconds + seconds, level: session.level,
+    base: Math.max(old.base ?? old.xp, xp), xp: Math.max(old.xp, xp), seconds: old.seconds + seconds, level: session.level, effort: old.effort || 0,
     combo: Math.max(old.combo, session.maxCombo), clean: old.clean || clean, comeback
   };
 
@@ -243,7 +244,8 @@ export function totals(state) {
   return {
     full: of('FULL'), minimum: of('MINIMUM'), sessions: of('FULL') + of('MINIMUM'),
     minutes: Math.round(days.reduce((sum, d) => sum + d.seconds, 0) / 60),
-    clean: days.filter(d => d.clean).length, comebacks: days.filter(d => d.comeback).length
+    clean: days.filter(d => d.clean).length, comebacks: days.filter(d => d.comeback).length,
+    bosses: days.filter(d => d.boss).length, questDays: days.filter(d => d.quests?.length === 3).length
   };
 }
 
