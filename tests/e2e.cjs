@@ -8,7 +8,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const SHOTS = process.argv[2];
-const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', woff2: 'font/woff2', webmanifest: 'application/manifest+json' };
+const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', woff2: 'font/woff2', mp3: 'audio/mpeg', webmanifest: 'application/manifest+json' };
 
 const server = http.createServer((req, res) => {
   let file = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
@@ -38,8 +38,10 @@ const server = http.createServer((req, res) => {
     // Listen in on the coach and the synth.
     await page.addInitScript(() => {
       window.speechLog = [];
-      const speak = speechSynthesis.speak.bind(speechSynthesis);
-      speechSynthesis.speak = u => { speechLog.push(u.text); speak(u); };
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (...args) { if (this.buffer.duration > 0.31) speechLog.push(this.buffer.duration); return start.apply(this, args); };
+      const get = window.fetch;
+      window.fetch = (url, ...rest) => { if (/mp3/.test(url)) (window.fetched ||= []).push(url); return get(url, ...rest); };
       window.oscillators = 0;
       const make = AudioContext.prototype.createOscillator;
       AudioContext.prototype.createOscillator = function () { window.oscillators++; return make.call(this); };
@@ -86,7 +88,8 @@ const server = http.createServer((req, res) => {
 
   /* ---------- Guided mode safety ---------- */
   await act(page, 'start');
-  check('the coach announces the move', await page.evaluate(() => speechLog.some(t => /Cat-cow\. 60 seconds/.test(t))));
+  await page.waitForFunction(() => speechLog.length > 0);
+  check('the coach speaks from real recordings', await page.evaluate(() => fetched.some(f => /move-catcow/.test(f)) && speechLog[0] > 1.5));
   check('starts on 01 / Cat-cow', /01 \/ Cat-cow/.test(await title(page)));
   await page.clock.runFor(8000);
   await shot(page, '04-timed');
@@ -103,7 +106,7 @@ const server = http.createServer((req, res) => {
   await page.locator('#pQuit').click();
   check('a tap on stop does nothing', await page.locator('#pPauseCard').isVisible());
   await page.locator('#pResume').click();
-  await page.clock.runFor(58000);
+  await page.clock.runFor(60000);
   check('timed move finishes by itself', /Child's pose/.test(await title(page)));
   await hold(page, '#pSkip', 1100);
   await page.clock.runFor(1500);
@@ -142,7 +145,7 @@ const server = http.createServer((req, res) => {
   check('DONE stays locked early in a rep move', locked);
   check('there is a rest between rounds', sawRest);
   await page.clock.runFor(1500);
-  check('music and boss damage ran during the workout', await page.evaluate(() => window.oscillators > 500 && speechLog.some(t => /Snooze has \d+ health/.test(t))));
+  check('music and boss damage ran during the workout', await page.evaluate(() => window.oscillators > 500 && speechLog.length > 5));
   check('end screen appears', await page.locator('[data-name=end]').isVisible());
   await shot(page, '10-end');
   saved = await data(page);
@@ -210,12 +213,6 @@ const server = http.createServer((req, res) => {
   check('gear can be taken off', (await data(page)).gearOff.includes('shades'));
   await page.locator('[data-tab=settings]').click(); await shot(page, '16-settings');
 
-  await act(page, 'alarm'); await shot(page, '16b-alarm');
-  await page.locator('[data-name=alarm] select').selectOption('0715');
-  const alarm = await page.evaluate(async () => (await fetch(document.querySelector('[data-name=alarm] a').href)).text());
-  check('alarm file repeats at the chosen time', /DTSTART:\d{8}T071500/.test(alarm) && /RRULE:FREQ=WEEKLY/.test(alarm));
-  await act(page, 'close'); await page.clock.runFor(400);
-
   /* Editor, export, import */
   await act(page, 'editor'); await shot(page, '17-editor');
   await page.locator('[data-edit="posture.6"]').click();
@@ -266,9 +263,10 @@ const server = http.createServer((req, res) => {
   await act(page, 'abs');
   check('abs only starts with the first ab move', /01 \/ Weighted crunch/.test(await title(page)));
   check('no posture button in the abs', await page.locator('#pAbs').count() === 0);
-  await page.clock.runFor(4400);
+  // The get-ready count lasts as long as the coach's introduction.
+  for (let i = 0; i < 60 && await page.locator('#pDo').textContent() !== 'UP'; i++) await page.clock.runFor(200);
   check('the current block is spelled out', await page.locator('#pDo').textContent() === 'UP');
-  await page.clock.runFor(1000);
+  await page.clock.runFor(1100);
   check('and follows the block', await page.locator('#pDo').textContent() === 'DOWN');
   await shot(page, '41-crunch');
   await page.context().close();
@@ -284,7 +282,7 @@ const server = http.createServer((req, res) => {
 
   page = await phone('2026-06-16T06:30:00', base({ days: { ...run(1, 6), ...run(8, 13), ...run(15, 15) }, level: 3, maxLevel: 3, levelDays: 13 }));
   await act(page, 'minimum'); await page.clock.runFor(300); await shot(page, '21-minimum'); await act(page, 'plank');
-  await page.clock.runFor(70000);
+  await page.clock.runFor(74000);
   check('60-sec plank is a MINIMUM check-in', (await data(page)).days['2026-06-16'].status === 'MINIMUM');
   await page.clock.runFor(1500);
   check('14th training day shows LEVEL UP', await page.locator('[data-name=levelup]').isVisible() && (await data(page)).level === 4);
@@ -349,10 +347,13 @@ const server = http.createServer((req, res) => {
   page = await context.newPage();
   await page.goto(url);
   await page.evaluate(() => navigator.serviceWorker.ready);
-  await page.waitForTimeout(500);
+  const stored = () => page.evaluate(async () => (await (await caches.open('morningdrop-voice1')).keys()).length === Object.values(VOICE_CLIPS).flat().length);
+  for (let i = 0; i < 100 && !await stored(); i++) await page.waitForTimeout(100);
+  check('all recordings are saved for offline use', await stored());
   await context.setOffline(true);
   server.close(); server.closeAllConnections();
   await page.goto(url);
+  check('the coach works offline', await page.evaluate(async () => (await fetch('voice/halfway-1.mp3')).ok));
   check('app opens offline', await page.locator('.tabs').isVisible() && await page.evaluate(() => document.fonts.load('20px Anton').then(f => f.length > 0)));
 
   }

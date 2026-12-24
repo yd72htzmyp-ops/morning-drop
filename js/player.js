@@ -8,12 +8,13 @@
 import { PARTS } from './config.js';
 import { completeMove, skipMove, jumpToAbs, cycleSeconds, targetText, classify } from './logic.js';
 import { mascot, bossArt } from './mascot.js';
-import { sounds, say, hush, playSixteenth, SIXTEENTH } from './audio.js';
+import { say, hush, prepare, hasLine } from './coach.js';
+import { sounds, playSixteenth, SIXTEENTH } from './audio.js';
 import { sessionDamage } from './game.js';
 import { $, esc, holdButton } from './ui.js';
 
 const LIME = '#d4ff3a', WHITE = '#ffffff';
-const READY = 4;           // get-ready seconds before every move
+const READY = 4;           // get-ready seconds before every move, longer when the coach needs it
 const SWITCH_GAP = 4;      // seconds to change sides
 const SET_GAP = 8;         // seconds to breathe between holds
 const FLASH = 1.2;         // "done" moment between moves
@@ -22,6 +23,8 @@ const FALL_SECONDS = 3.2;  // time a block takes from the top to the hit line
 const LOOKAHEAD = 0.15;    // music is scheduled this far ahead, so a slow frame cannot stutter it
 const PRAISE = ['Clean', 'Solid', 'Yes', 'Strong', 'Sharp', 'Again', 'Locked in', 'Beast'];
 /* Combo tiers change the lane, the music and what the coach says. */
+const wordLine = word => `word-${word.toLowerCase().replace(/[^a-z]+/g, '-')}`;
+const introLine = move => (hasLine(`move-${move.id}`) ? `move-${move.id}` : 'move-other');
 const TIERS = [[20, 'Unstoppable'], [10, 'On fire'], [5, 'Heating up']];
 const tier = combo => TIERS.filter(([from]) => combo >= from).length;   // 0 to 3
 const pad = n => String(n).padStart(2, '0');
@@ -81,6 +84,9 @@ export class Player {
     this.over = false;
     this.frame = this.frame.bind(this);
     root.hidden = false;
+    prepare(['halfway', 'ten', 'last-three', 'switch', 'breathe', 'rest', 'round', 'abs', 'finisher', 'last-one', 'why', 'combo5', 'combo10', 'combo20',
+      'skip', 'resume', 'boss-close', 'boss-down', 'done-full', 'done-minimum', ...Array.from({ length: 30 }, (_, i) => `n-${i + 1}`)]);
+    prepare(session.steps.slice(session.index).filter(s => s.move).flatMap(({ move }) => [introLine(move), ...move.beats.map(([word]) => wordLine(word))]));
     this.showStep();
     this.keepAwake();
     this.last = performance.now();
@@ -98,7 +104,9 @@ export class Player {
     this.line = isRest
       ? { notes: [], segments: [{ start: 0, end: step.seconds, min: 0, label: '', before: '' }], count: 0, cycle: 0, end: step.seconds }
       : buildTimeline(step.move);
-    this.now = isRest ? 0 : -READY;
+    // Let the coach finish the introduction before the first block lands.
+    const talk = this.announce();
+    this.now = isRest ? 0 : -Math.max(READY, Math.min(9, Math.ceil(talk)));
     this.sparks = [];
     this.nextSixteenth = Math.ceil(this.now / SIXTEENTH);
 
@@ -154,7 +162,6 @@ export class Player {
     if (abs) holdButton(abs, () => { if (session.index === index) this.toAbs(); });
     holdButton($('#pQuit', this.root), () => this.quit());
     this.onSave(session);
-    this.announce();
   }
 
   /* Health left after this session's hits so far. The daily best counts, not the sum. */
@@ -162,19 +169,21 @@ export class Player {
     return Math.max(0, this.boss.hp - Math.max(0, sessionDamage(this.session) - this.boss.already));
   }
 
-  /* The coach reads out each screen, so the phone can lie on the floor. */
+  /* The coach introduces each screen, so the phone can lie on the floor. Returns the seconds it takes. */
   announce() {
     const { step, session } = this;
-    const spoken = m => targetText(m).replace('·', ',').replaceAll('-sec', ' second').replaceAll(' sec', ' seconds').replace('–', ' to ').replace(' × ', ' times ');
+    const before = session.steps[session.index - 1];
     if (step.type === 'rest') {
-      const { move } = session.steps[session.index + 1];
-      const boss = this.boss && (this.bossHp() ? `${this.boss.name} has ${this.bossHp()} health left.` : `${this.boss.name} is down.`);
-      say(`Rest. Round ${step.round} done. ${boss || ''} Next, ${move.name}.`);
-      return;
+      return say(['rest', ...(this.boss && this.bossHp() > 0 && this.bossHp() <= 60 ? ['boss-close'] : [])]);
     }
-    const isLast = session.index === session.steps.length - 1 && this.moveCount > 1;
-    const finisher = step.part === 'finisher' && this.moveCount > 1 && session.steps[session.index - 1]?.part !== 'finisher';
-    say(`${finisher ? 'Finisher. This is where it counts. ' : isLast ? `Last one.${this.why ? ` Remember why. ${this.why}.` : ''} ` : ''}${step.move.name}. ${spoken(step.move)}. ${step.move.cue}`);
+    const lead = [];
+    if (this.moveCount > 1) {
+      if (session.index === session.steps.length - 1) lead.push('last-one', ...(this.why ? ['why'] : []));
+      else if (before?.type === 'rest') lead.push('round');
+      else if (step.part === 'finisher' && before?.part !== 'finisher') lead.push('finisher');
+      else if (step.part === 'circuit' && before?.part !== 'circuit') lead.push('abs');
+    }
+    return say([...lead, introLine(step.move)]);
   }
 
   movesPassed() {
@@ -242,11 +251,11 @@ export class Player {
       if (seg.start > 0 && crossed(seg.start)) sounds.go();
       if (seg.end < end && crossed(seg.end)) {
         sounds.done();
-        say(segments[segments.indexOf(seg) + 1].before, true);
+        say(segments[segments.indexOf(seg) + 1].before === 'Switch sides' ? 'switch' : 'breathe', true);
       }
       if (seg.end - seg.start >= 30 && !isRest) {
-        if (crossed((seg.start + seg.end) / 2)) say('Halfway.');
-        if (crossed(seg.end - 10)) say('Ten seconds. Stay in it.');
+        if (crossed((seg.start + seg.end) / 2)) say('halfway');
+        if (crossed(seg.end - 10)) say('ten');
       }
     }
     for (const n of notes) {
@@ -269,11 +278,11 @@ export class Player {
   speakBeats(crossed) {
     const { notes, count, cycle } = this.line;
     const first = notes.slice(0, this.step.move.beats.length);
-    if (cycle >= 2) for (const n of first) if (crossed(n.t)) say(n.word.toLowerCase(), true);
+    if (cycle >= 2) for (const n of first) if (crossed(n.t)) say(wordLine(n.word.split(' ').length > 1 && this.step.move.variants ? n.word.split(' ').slice(1).join(' ') : n.word), true);
     for (let rep = 1; rep < count; rep++) {
       if (!crossed(rep * cycle)) continue;
-      if (count - rep === 3) say('Last three.', true);
-      else if (cycle >= 2 || rep % 5 === 0) say(String(rep), true);
+      if (count - rep === 3) say('last-three', true);
+      else if (cycle >= 2 || rep % 5 === 0) say(`n-${rep}`, true);
     }
   }
 
@@ -409,7 +418,7 @@ export class Player {
     this.els.Combo.innerHTML = `<b>${combo}</b> combo`;
     this.els.Combo.classList.toggle('on', combo > 1);
     if (this.boss) this.hitBoss(hpBefore);
-    if (reached) say(`${combo} in a row. ${reached[1]}.`, true);
+    if (reached) say(`combo${combo}`, true);
     this.root.className = `tier-${tier(combo)} hit`;
     this.showFlash(reached ? reached[1] : PRAISE[this.session.done % PRAISE.length], `${combo > 1 ? `x${combo} · ` : ''}+${xp} XP`);
   }
@@ -422,7 +431,7 @@ export class Player {
     if (hp < before) row.classList.add('struck');
     if (before > 0 && hp === 0) {
       sounds.hit();
-      say(`${this.boss.name} is down!`, true);
+      say('boss-down', true);
       $('.boss', row).outerHTML = bossArt(this.boss.id, true);
     }
   }
@@ -433,8 +442,8 @@ export class Player {
       this.session.cutRest++;
       return this.advance();
     }
-    hush();
     skipMove(this.session);
+    say('skip', true);
     sounds.skip();
     this.els.Mascot.innerHTML = mascot('sad');
     this.els.Combo.innerHTML = '<b>0</b> combo';
@@ -489,6 +498,7 @@ export class Player {
     this.last = performance.now();
     $('#pPauseCard', this.root).hidden = true;
     this.keepAwake();
+    say('resume', true);
   }
 
   quit() {

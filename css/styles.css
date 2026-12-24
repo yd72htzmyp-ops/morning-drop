@@ -63,7 +63,6 @@ h3 { font-size: 20px; }
 .icon-btn svg { width: 26px; fill: currentColor; }
 .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .chip.on { background: var(--lime); color: #0d0d0d; } .chip.locked { display: flex; align-items: center; gap: 6px; font-weight: 500; color: var(--dim); background: none; border: 2px dashed #3a3a3a; }
-a.btn { text-decoration: none; }
 .chip { min-height: 44px; padding: 0 16px; border-radius: 12px; background: #262626; font-weight: 700; }
 
 /* ---------- Home ---------- */

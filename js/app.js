@@ -5,7 +5,8 @@ import * as store from './store.js';
 import * as L from './logic.js';
 import * as G from './game.js';
 import { mascot, bossArt, wear } from './mascot.js';
-import { sounds, unlock, configure, say } from './audio.js';
+import { sounds, unlock, configure } from './audio.js';
+import { say, enableVoice } from './coach.js';
 import { proofCard } from './share.js';
 import { Player } from './player.js';
 import { openEditor } from './editor.js';
@@ -356,10 +357,9 @@ function settingsScreen() {
   const row = (action, name, note) => `<button class="list-row" data-do="${action}"><span class="grow"><b>${name}</b><small>${note}</small></span><span aria-hidden="true">›</span></button>`;
   return `<header class="page"><p class="label">04 / Setup</p><h1>Settings</h1></header>
     <div class="list">
-      ${row('voice', `Voice coach: ${on(voice)}`, 'Calls every move, so the phone can stay on the floor')}
+      ${row('voice', `Voice coach: ${on(voice)}`, 'A real-sounding coach talks you through every move')}
       ${row('music', `Music: ${on(music)}`, 'Builds as your combo grows. Turn it off to play your own')}
       ${row('sound', `Beeps: ${on(sound)}`, 'Beats and countdown. Turn silent mode off to hear any of this')}
-      ${row('alarm', 'Morning alarm', 'A daily calendar alert, so your phone nags you too')}
       ${row('why', 'My why', state.why ? esc(state.why) : 'Not written yet')}
       ${row('unit', `Weight in ${unit}`, `Tap for ${unit === 'lb' ? 'kg' : 'lb'}`)}
       ${row('editor', 'Edit routine', 'Moves, reps, seconds, tempo, cues')}
@@ -448,7 +448,7 @@ function dodge() {
     <button class="link" data-do="promise">I'm choosing to put it off. I will do it today</button>`;
 }
 
-/* ================= Why, alarm, weekly report ================= */
+/* ================= Why, weekly report ================= */
 
 function askWhy(then) {
   const el = openOverlay(`<h1>Why are you doing this?</h1>
@@ -464,19 +464,6 @@ function askWhy(then) {
     finish();
   };
   $('[data-later]', el).onclick = finish;
-}
-
-/* Each time is a small calendar file; opening it lets iOS add a repeating alert. */
-function chooseAlarm() {
-  const times = [];
-  for (let m = 270; m <= 600; m += 15) times.push([Math.floor(m / 60), m % 60]);
-  const pad = n => String(n).padStart(2, '0');
-  const el = openOverlay(`<h2>Morning alarm</h2><p>Pick a time, then tap Add in the calendar that opens. It repeats Monday to Saturday.</p>
-    <select aria-label="Time">${times.map(([h, m]) => `<option value="${pad(h)}${pad(m)}" ${h === 6 && m === 30 ? 'selected' : ''}>${h}:${pad(m)} AM</option>`).join('')}</select>
-    <a class="btn primary" target="_blank" rel="noopener" href="alarms/0630.ics">Add to my calendar</a>
-    <p class="dim">Changing the time later? Delete the old event in Calendar first.</p>
-    <button class="btn ghost" data-do="close">Back</button>`, { dismiss: true, name: 'alarm' });
-  $('select', el).onchange = e => { $('a', el).href = `alarms/${e.target.value}.ics`; };
 }
 
 function showReport(then) {
@@ -578,7 +565,7 @@ function finishWorkout(session) {
     ${state.level > 1 && !result.levelUp ? '<button class="link" data-do="step-back">Too hard, step back a level</button>' : ''}`, { full: true, name: 'end' });
   confetti(el);
   countUp($('#xpCount', el), result.xp);
-  say(result.bossDown ? `Session done. ${result.boss.name} is down. ${result.xp} X P.` : `Session done. ${result.xp} X P. Day ${result.streak}.`);
+  say([...(result.bossDown ? ['boss-down'] : []), result.status === 'FULL' ? 'done-full' : 'done-minimum'], true);
   proof = null;
   proofCard({
     title: result.status === 'FULL' ? 'Morning destroyed' : 'Showed up', date: D.format(today, { weekday: 'long', month: 'long', day: 'numeric' }),
@@ -617,6 +604,7 @@ function showLevelUp() {
     <button class="btn primary huge" data-do="close">Bring it</button>`, { full: true, name: 'levelup' });
   confetti(el);
   sounds.levelUp();
+  say('level-up');
 }
 
 /* A workout left open on an earlier day: real work still counts for that day, the rest is dropped. */
@@ -663,10 +651,9 @@ const ACTIONS = {
     onYes: () => { L.stepBack(state); state.session = null; persist(); render(); toast(`Level ${state.level}. Own it, then come back.`); }
   }),
   sound: () => { toggle('sound'); sounds.done(); },
-  voice: () => { toggle('voice'); say('Voice coach on. Get on the floor.'); },
+  voice: () => { toggle('voice'); say('hello'); },
   music: () => toggle('music'),
   why: () => askWhy(),
-  alarm: chooseAlarm,
   report: () => showReport(),
   proof: async () => {
     if (!proof) return toast('Still drawing it. Try again in a second.');
@@ -680,9 +667,14 @@ const ACTIONS = {
   welcome: () => { closeAll(); askWhy(promptToday); }
 };
 
+function applySound() {
+  configure(state.settings);
+  enableVoice(state.settings.voice);
+}
+
 function toggle(name) {
   state.settings[name] = !state.settings[name];
-  configure(state.settings);
+  applySound();
   persist();
   render();
 }
@@ -696,7 +688,7 @@ async function importBackup(file) {
       text: `It holds ${plural(t.sessions, 'session')}, level ${next.level}, started ${D.format(next.startDate, { month: 'short', day: 'numeric', year: 'numeric' })}. What is on this phone now (${plural(L.totals(state).sessions, 'session')}) is replaced.`,
       onYes: () => {
         state = next;
-        configure(state.settings);
+        applySound();
         month = D.monthOf(today);
         persist();
         go('home');
@@ -795,7 +787,7 @@ function wake(awayMs) {
 setInterval(() => { if (!document.hidden && !player && D.today() !== today) wake(0); }, 30000);
 
 function boot() {
-  configure(state.settings);
+  applySound();
   settleOldSession();
   L.awardBadges(state, today);
   persist();

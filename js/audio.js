@@ -1,14 +1,10 @@
-/* All sound: beeps, a generated 120 BPM backing track, and the spoken coach.
-   Nothing is a file, so it all works offline. iOS only allows sound after a tap,
-   so unlock() is called from every tap. */
-let ctx = null, out = null, noise = null;
-let options = { sound: true, music: true, voice: true };
-let speechReady = false;
+/* Beeps and a generated 120 BPM backing track. The recorded coach is in coach.js and
+   plays through the same audio context. iOS only allows sound after a tap, so unlock()
+   is called from every tap. */
+let ctx = null, out = null, musicBus = null, noise = null;
+let options = { sound: true, music: true };
 
-export const configure = settings => {
-  options = { ...settings };
-  if (!options.voice) hush();
-};
+export const configure = settings => { options = { ...settings }; };
 
 export function unlock() {
   const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -17,22 +13,29 @@ export function unlock() {
     // A compressor keeps music, beeps and drums from clipping together.
     out = ctx.createDynamicsCompressor();
     out.connect(ctx.destination);
+    musicBus = ctx.createGain();
+    musicBus.connect(out);
     noise = ctx.createBuffer(1, ctx.sampleRate * 0.3, ctx.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   }
   // iOS parks the context as "suspended" or "interrupted" after a call or a lock.
   if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
-  // The first utterance has to come from a tap too.
-  if (!speechReady && options.voice && window.speechSynthesis) {
-    speechReady = true;
-    speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
-  }
+}
+
+/* For coach.js: the shared context and its output, or null before the first tap. */
+export const output = () => (ctx ? { ctx, out } : null);
+
+/* Turn the music down while the coach talks, and back up after. */
+export function duck(on) {
+  if (!ctx) return;
+  musicBus.gain.cancelScheduledValues(ctx.currentTime);
+  musicBus.gain.setTargetAtTime(on ? 0.3 : 1, ctx.currentTime, on ? 0.04 : 0.25);
 }
 
 const running = () => ctx && ctx.state === 'running';
 
-function tone(freq, length, { type = 'square', volume = 0.12, delay = 0, slideTo = 0 } = {}) {
+function tone(freq, length, { type = 'square', volume = 0.12, delay = 0, slideTo = 0, bus = out } = {}) {
   const start = ctx.currentTime + Math.max(0, delay);
   const osc = ctx.createOscillator(), gain = ctx.createGain();
   osc.type = type;
@@ -40,11 +43,11 @@ function tone(freq, length, { type = 'square', volume = 0.12, delay = 0, slideTo
   if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, start + length);
   gain.gain.setValueAtTime(volume, start);
   gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
-  osc.connect(gain).connect(out);
+  osc.connect(gain).connect(bus);
   osc.start(start);
   osc.stop(start + length);
 }
-function hiss(length, volume, delay, cutoff) {
+function hiss(length, volume, delay, cutoff, bus = out) {
   const start = ctx.currentTime + Math.max(0, delay);
   const source = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
   source.buffer = noise;
@@ -52,7 +55,7 @@ function hiss(length, volume, delay, cutoff) {
   filter.frequency.value = cutoff;
   gain.gain.setValueAtTime(volume, start);
   gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
-  source.connect(filter).connect(gain).connect(out);
+  source.connect(filter).connect(gain).connect(bus);
   source.start(start);
   source.stop(start + length);
 }
@@ -91,35 +94,14 @@ export function playSixteenth(n, delay, energy) {
   const step = ((n % 16) + 16) % 16;
   const root = BASS[((Math.floor(n / 16) % 4) + 4) % 4];
   if (energy === 0) {
-    if (step === 0) tone(root * 2, 1.7, { type: 'triangle', volume: 0.1, delay });
-    if (step === 0 || step === 8) tone(90, 0.16, { type: 'sine', volume: 0.2, delay, slideTo: 45 });
-    if (step % 4 === 2) hiss(0.04, 0.02, delay, 8000);
+    if (step === 0) tone(root * 2, 1.7, { type: 'triangle', volume: 0.1, delay, bus: musicBus });
+    if (step === 0 || step === 8) tone(90, 0.16, { type: 'sine', volume: 0.2, delay, slideTo: 45, bus: musicBus });
+    if (step % 4 === 2) hiss(0.04, 0.02, delay, 8000, musicBus);
     return;
   }
-  if (step % 4 === 0) tone(140, 0.2, { type: 'sine', volume: 0.42, delay, slideTo: 42 });
-  if (step % 4 === 2) hiss(0.06, 0.06, delay, 7000);
-  if (step % 4 !== 0) tone(root, 0.13, { type: 'sawtooth', volume: 0.07, delay });
-  if (step === 4 || step === 12) hiss(0.16, 0.12, delay, 1600);
-  if (energy === 2 && step % 2 === 0) tone(LEAD[(((step / 2 + Math.floor(n / 16)) % 8) + 8) % 8], 0.14, { type: 'square', volume: 0.03, delay });
-}
-
-/* ---------- Voice coach ---------- */
-
-function pickVoice() {
-  const english = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang));
-  return english.find(v => v.localService && /en-US/i.test(v.lang)) || english[0] || null;
-}
-/* `now` cuts off whatever is being said. */
-export function say(text, now = false) {
-  if (!options.voice || !window.speechSynthesis) return;
-  if (now) speechSynthesis.cancel();
-  const line = new SpeechSynthesisUtterance(text);
-  const voice = pickVoice();
-  if (voice) line.voice = voice;
-  line.lang = 'en-US';
-  line.rate = 1.08;
-  speechSynthesis.speak(line);
-}
-export function hush() {
-  if (window.speechSynthesis) speechSynthesis.cancel();
+  if (step % 4 === 0) tone(140, 0.2, { type: 'sine', volume: 0.42, delay, slideTo: 42, bus: musicBus });
+  if (step % 4 === 2) hiss(0.06, 0.06, delay, 7000, musicBus);
+  if (step % 4 !== 0) tone(root, 0.13, { type: 'sawtooth', volume: 0.07, delay, bus: musicBus });
+  if (step === 4 || step === 12) hiss(0.16, 0.12, delay, 1600, musicBus);
+  if (energy === 2 && step % 2 === 0) tone(LEAD[(((step / 2 + Math.floor(n / 16)) % 8) + 8) % 8], 0.14, { type: 'square', volume: 0.03, delay, bus: musicBus });
 }
